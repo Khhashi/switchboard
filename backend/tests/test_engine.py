@@ -201,3 +201,11 @@ def test_demo_llm_end_to_end(settings: Settings, db: Session) -> None:
     _, r = run(settings, db, agent, DemoLLM(), None, text="What is 12*(3+4)?")
     assert r.status == "completed" and r.is_demo
     assert "84" in r.output and r.output.startswith("[Demo model]")
+
+
+def test_demo_model_uses_accounting_tools() -> None:
+    from app.llm.demo_llm import _pick_tool
+
+    tools = {n: None for n in ("demo_list_invoices", "demo_list_customers", "calculator")}
+    assert _pick_tool("Vis ubetalte fakturaer", tools) == ("demo_list_invoices", {"unpaid_only": True, "limit": 20})  # type: ignore[arg-type]
+    assert _pick_tool("Hvilke kunder har vi?", tools) == ("demo_list_customers", {})  # type: ignore[arg-type]

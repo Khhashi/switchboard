@@ -35,10 +35,11 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[TestClient]:  
     monkeypatch.setattr(dbmod, "init_db", lambda url=None: engine)
     s = Settings(database_url="sqlite://", anthropic_api_key=None, app_secret_key="k-123456789")  # type: ignore[arg-type]
     get_settings.cache_clear()
-    from app.api import auth
+    from app.api import auth, feed
 
     auth.reset_limiters()
-    for mod in (routes, dbmod, auth):
+    feed.clear_cache()
+    for mod in (routes, dbmod, auth, feed):
         monkeypatch.setattr(mod, "get_settings", lambda: s, raising=False)
     import app.main as main
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, CircleMinus, Copy, KeyRound, Loader2, Trash2, UserPlus, XCircle } from "lucide-react";
+import { BarChart3, CheckCircle2, CircleMinus, Copy, Download, KeyRound, Loader2, Trash2, UserPlus, XCircle } from "lucide-react";
 import { useState } from "react";
 
 import { initials } from "@/components/agent-avatar";
@@ -39,6 +39,8 @@ const AUDIT_LABEL: Record<string, string> = {
   "run.cancelled": "Cancelled run",
   "run.deleted": "Deleted run",
   "runs.deleted_all": "Deleted all runs",
+  "feed.key_created": "Created data feed key",
+  "feed.key_revoked": "Revoked data feed key",
 };
 
 function errorText(e: unknown, fallback = "Something went wrong"): string {
@@ -298,6 +300,179 @@ function PrivacySection() {
   );
 }
 
+function CopyField({ label, value, secret }: { label: string; value: string; secret?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div>
+      <span className="mb-1 block text-[12px] font-medium text-muted">{label}</span>
+      <div className="flex gap-2">
+        <code className={cn("min-w-0 flex-1 truncate rounded bg-surface px-2 py-1.5 font-mono text-[12px]", secret && "text-accent-fg")}>{value}</code>
+        <Button
+          size="sm"
+          type="button"
+          aria-label={`Copy ${label}`}
+          onClick={async () => {
+            await navigator.clipboard?.writeText(value);
+            setCopied(true);
+          }}
+        >
+          <Copy /> {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const FEED_HOWTO: { id: string; label: string; steps: string[] }[] = [
+  {
+    id: "powerbi",
+    label: "Power BI",
+    steps: [
+      "Power BI Desktop → Get data → OData feed.",
+      "Paste the feed URL and press OK.",
+      "Choose Basic. User name: feed. Password: your feed key.",
+      "Tick the tables you want (Invoices, Customers …) and Load. Refresh pulls new data.",
+    ],
+  },
+  {
+    id: "tableau",
+    label: "Tableau Desktop",
+    steps: [
+      "Connect → To a Server → More… → OData.",
+      "Server: the feed URL. Authentication: Username and Password.",
+      "Username: feed. Password: your feed key. Sign in.",
+      "Pick a table. Tableau imports OData as an extract; refresh the extract to update.",
+    ],
+  },
+  {
+    id: "prep",
+    label: "Tableau Prep / Excel",
+    steps: [
+      "Download the CSV files below (your browser asks for user name feed and the key).",
+      "Tableau Prep: Connect → Text file → choose the CSV. Excel: open it directly.",
+      "Excel can also read the live feed: Data → Get Data → From OData Feed.",
+    ],
+  },
+];
+
+function DataFeedSection() {
+  const feed = useAsync(() => api.feedKeys(), []);
+  const [name, setName] = useState("Power BI");
+  const [created, setCreated] = useState<string | null>(null);
+  const [tab, setTab] = useState("powerbi");
+  const [error, setError] = useState<string | null>(null);
+  // NEXT_PUBLIC_FEED_ORIGIN lets a deployment behind another proxy show its public address.
+  const origin = process.env.NEXT_PUBLIC_FEED_ORIGIN || (typeof window !== "undefined" ? window.location.origin : "");
+  const url = `${origin}/api/feed/odata`;
+  const howto = FEED_HOWTO.find((h) => h.id === tab)!;
+  return (
+    <Section
+      className="lg:col-span-2"
+      title="Power BI and Tableau"
+      description="A read-only data source with customers, invoices and deals from every connected system, plus your agents' runs and approvals."
+    >
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="space-y-4">
+          <CopyField label="Feed URL (OData v4)" value={url} />
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError(null);
+              try {
+                const k = await api.createFeedKey(name);
+                setCreated(k.key);
+                feed.reload();
+              } catch (err) {
+                setError(errorText(err));
+              }
+            }}
+          >
+            <label className="min-w-[180px] flex-1">
+              <span className="mb-1.5 block text-[13px] font-medium">New feed key</span>
+              <Input required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Power BI – finance team" />
+            </label>
+            <Button type="submit" variant="primary">
+              <KeyRound /> Create key
+            </Button>
+          </form>
+          {created && (
+            <div role="status" className="space-y-3 rounded-md border border-ok/25 bg-ok-dim p-3 text-[12.5px]">
+              <p className="text-ok">Copy the key now. It is shown once and only its fingerprint is stored.</p>
+              <CopyField label="User name" value="feed" />
+              <CopyField label="Password (feed key)" value={created} secret />
+            </div>
+          )}
+          <FormError message={error} />
+          {feed.data && feed.data.keys.length > 0 && (
+            <ul className="divide-y divide-line rounded-md border border-line">
+              {feed.data.keys.map((k) => (
+                <li key={k.id} className="flex items-center gap-3 px-3 py-2 text-[12.5px]">
+                  <BarChart3 className="size-4 shrink-0 text-faint" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{k.name}</span>
+                    <span className="block text-muted">
+                      <span className="font-mono">{k.prefix}…</span> · {k.last_used_at ? `used ${timeAgo(k.last_used_at)}` : "never used"}
+                    </span>
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={async () => {
+                      if (!window.confirm(`Revoke "${k.name}"? Reports using it stop refreshing.`)) return;
+                      await api.revokeFeedKey(k.id);
+                      feed.reload();
+                    }}
+                  >
+                    Revoke
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div>
+          <div role="tablist" aria-label="Connect from" className="mb-3 inline-flex rounded-md border border-line bg-surface-2 p-0.5">
+            {FEED_HOWTO.map((h) => (
+              <button
+                key={h.id}
+                role="tab"
+                aria-selected={tab === h.id}
+                onClick={() => setTab(h.id)}
+                className={cn("rounded px-2.5 py-1 text-[12.5px]", tab === h.id ? "bg-surface font-medium shadow-sm" : "text-muted hover:text-fg")}
+              >
+                {h.label}
+              </button>
+            ))}
+          </div>
+          <ol role="tabpanel" className="list-decimal space-y-1.5 pl-5 text-[13px] leading-relaxed">
+            {howto.steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          {tab === "prep" && feed.data && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {feed.data.sets.map((set) => (
+                <a
+                  key={set}
+                  href={`/api/feed/csv/${set}.csv`}
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[12px] hover:bg-hover-strong"
+                >
+                  <Download className="size-3" /> {set}.csv
+                </a>
+              ))}
+            </div>
+          )}
+          <p className="mt-4 text-[12px] text-muted">
+            Tables: {feed.data?.sets.join(", ") ?? "…"}. Data from connected systems is cached for {feed.data?.cache_minutes ?? 10} minutes. Until you connect an
+            accounting or CRM system, Customers and Invoices contain sample rows labelled Source = Demo. The Sources table shows whether each system answered.
+          </p>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 function AuditSection() {
   const audit = useAsync(() => api.audit(), []);
   return (
@@ -393,6 +568,7 @@ export default function SettingsPage() {
           {admin && <OrgSection />}
           <PrivacySection />
         </div>
+        {admin && <DataFeedSection />}
         {admin && <AuditSection />}
         <AccountSection />
         {admin && <ServerSection />}

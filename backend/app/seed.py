@@ -16,6 +16,14 @@ EXAMPLES = [
         max_steps=6,
     ),
     dict(
+        name="Finance assistant",
+        description="Example agent: answers questions about customers and invoices. Uses the demo ledger (sample data) until you connect your accounting system.",
+        instructions="You help with accounting questions. Look up invoices and customers with tools; never guess numbers. "
+        "Sum amounts with the calculator. Say which system the data came from. Answer in the user's language.",
+        tools=["demo_list_invoices", "demo_list_customers", "calculator"],
+        max_steps=8,
+    ),
+    dict(
         name="GitHub triage",
         description="Example agent: summarises open issues and drafts new ones (creating needs approval).",
         instructions="You triage GitHub issues. Group open issues by theme, flag likely duplicates and suggest labels. "

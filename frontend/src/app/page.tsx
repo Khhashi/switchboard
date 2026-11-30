@@ -9,9 +9,9 @@ const CONTACT = "hello@switchboard.example";
 
 // Integrations that exist today (the custom REST API connects any in-house system).
 const SYSTEMS = [
-  ["GitHub", "--color-cable-red"],
-  ["Slack", "--color-cable-yellow"],
-  ["Your order system", "--color-cable-blue"],
+  ["Tripletex", "--color-cable-violet"],
+  ["Fiken", "--color-cable-green"],
+  ["HubSpot", "--color-accent"],
   ["Any REST API", "--color-cable-grey"],
 ] as const;
 

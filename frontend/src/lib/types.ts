@@ -11,6 +11,8 @@ export interface FieldInfo {
   secret: boolean;
   placeholder: string;
   help: string;
+  options?: string[];
+  optional?: boolean;
 }
 
 export interface Integration {
@@ -18,6 +20,8 @@ export interface Integration {
   name: string;
   description: string;
   docs_url: string;
+  category?: "general" | "accounting" | "crm" | "developer";
+  feeds?: string[];
   requires_connection: boolean;
   connected: boolean;
   connection: { identity: string; verified: boolean; hints: Record<string, string>; config: Record<string, string>; created_at: string } | null;
@@ -118,4 +122,13 @@ export interface AuditEvent {
   action: string;
   target: string;
   at: string;
+}
+
+export interface FeedKey {
+  id: string;
+  name: string;
+  prefix: string;
+  created_by: string;
+  created_at: string;
+  last_used_at: string | null;
 }

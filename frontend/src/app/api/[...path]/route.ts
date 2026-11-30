@@ -5,12 +5,17 @@
  * paths are forwarded, request bodies are size-capped, and the upstream call has a timeout.
  * The session cookie (HttpOnly) and the CSRF header pass through; the client IP is sent as
  * X-Forwarded-For so the backend can rate-limit sign-in attempts per person, not per proxy.
+ *
+ * The read-only data feed (/api/feed/…) is called by Power BI / Tableau, not the browser: for
+ * those paths only, the Authorization header (feed key) is forwarded and OData headers returned.
  */
 import { type NextRequest } from "next/server";
 
 const BACKEND_URL = process.env.BACKEND_URL ?? "http://localhost:8000";
 const MAX_BODY = 16_000;
 const U = "[0-9a-f-]{36}";
+const FEED = /feed\/(odata(\/(\$metadata|[A-Za-z]{1,40}))?|csv\/[A-Za-z]{1,40}\.csv)/;
+const IS_FEED = new RegExp(`^${FEED.source}$`);
 const ALLOWED = new RegExp(
   "^(" +
     [
@@ -19,13 +24,20 @@ const ALLOWED = new RegExp(
       `agents(\\/${U}(\\/runs)?)?`,
       `runs(\\/${U}(\\/(decisions|cancel))?)?`,
       "auth\\/(state|setup|login|logout|me|password|invite|accept-invite)",
-      `org(\\/(members(\\/${U})?|invites(\\/${U})?|audit|runs))?`,
+      `org(\\/(members(\\/${U})?|invites(\\/${U})?|feed-keys(\\/${U})?|audit|runs))?`,
+      FEED.source,
     ].join("|") +
     ")$",
 );
 
-function upstreamHeaders(request: NextRequest): Headers {
+function upstreamHeaders(request: NextRequest, feed: boolean): Headers {
   const h = new Headers({ "Content-Type": "application/json" });
+  if (feed) {
+    const auth = request.headers.get("authorization");
+    if (auth && auth.length < 400) h.set("authorization", auth);
+    h.set("x-forwarded-host", request.nextUrl.host);
+    h.set("x-forwarded-proto", request.nextUrl.protocol.replace(":", ""));
+  }
   const cookie = request.headers.get("cookie");
   if (cookie) h.set("cookie", cookie);
   const csrf = request.headers.get("x-requested-with");
@@ -41,8 +53,9 @@ async function forward(request: NextRequest, path: string[], method: "GET" | "PO
     return Response.json({ detail: "Not found" }, { status: 404 });
   }
   const target = new URL(`/api/${joined}`, BACKEND_URL);
+  const feed = IS_FEED.test(joined);
   request.nextUrl.searchParams.forEach((v, k) => {
-    if (/^[a-z_]{1,32}$/.test(k) && v.length <= 100) target.searchParams.append(k, v);
+    if ((feed ? /^\$?[a-zA-Z_]{1,32}$/ : /^[a-z_]{1,32}$/).test(k) && v.length <= 100) target.searchParams.append(k, v);
   });
 
   let body: string | undefined;
@@ -55,13 +68,13 @@ async function forward(request: NextRequest, path: string[], method: "GET" | "PO
     const upstream = await fetch(target, {
       method,
       body,
-      headers: upstreamHeaders(request),
+      headers: upstreamHeaders(request, feed),
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(30_000),
     });
     const headers = new Headers();
-    for (const h of ["content-type", "content-disposition"]) {
+    for (const h of ["content-type", "content-disposition", ...(feed ? ["www-authenticate", "odata-version"] : [])]) {
       const v = upstream.headers.get(h);
       if (v) headers.set(h, v);
     }

@@ -36,6 +36,22 @@ def _pick_tool(text: str, tools: dict[str, ToolSpec]) -> tuple[str, dict[str, An
         return "github_create_issue", {"owner": repo.group(1), "repo": repo.group(2), "title": quoted.group(1) if quoted else "New issue"}
     if "github_list_issues" in tools and repo and re.search(r"issue|bug|sak", t):
         return "github_list_issues", {"owner": repo.group(1), "repo": repo.group(2), "limit": 5}
+    unpaid = bool(re.search(r"unpaid|ubetalt|utestående|overdue|forfalt", t))
+    for suffix, pattern in (
+        ("_list_invoices", r"invoice|faktura"),
+        ("_list_deals", r"deal|avtale|salgsmulighet"),
+        ("_search_contacts", r"contact|kontakt"),
+        ("_list_customers", r"customer|kunde"),
+        ("_list_contacts", r"customer|kunde|kontakt"),
+    ):
+        name = next((n for n in tools if n.endswith(suffix)), None)
+        if name and re.search(pattern, t):
+            args: dict[str, Any] = {}
+            if name == "demo_list_invoices":
+                args = {"unpaid_only": unpaid, "limit": 20}
+            elif name == "fiken_list_invoices" and unpaid:
+                args = {"settled": False}
+            return name, args
     if "slack_list_channels" in tools and re.search(r"channel|kanal", t):
         return "slack_list_channels", {"limit": 20}
     if "weather_forecast" in tools and re.search(r"weather|vær|forecast|temperatur", t):

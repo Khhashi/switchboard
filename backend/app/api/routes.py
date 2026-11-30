@@ -64,9 +64,22 @@ def context_loader(db: Session, settings: Settings, org_id: str):  # type: ignor
             creds = decrypt(settings, conn.credentials_enc) if conn.credentials_enc else {}
         except CredentialError:
             return None
-        return ToolContext(settings, creds, dict(conn.config), TOOL_TRANSPORT)
+
+        def save(new: dict[str, Any], conn: Connection = conn) -> None:
+            merged = {**decrypt(settings, conn.credentials_enc), **new} if conn.credentials_enc else dict(new)
+            conn.credentials_enc = encrypt(settings, merged)
+            conn.hints = {k: hint(v) for k, v in merged.items()}
+            db.commit()
+
+        return ToolContext(settings, creds, dict(conn.config), TOOL_TRANSPORT, save_credentials=save)
 
     return load
+
+
+def _feed_changed(org_id: str) -> None:
+    from app.api.feed import clear_cache  # late import avoids a cycle
+
+    clear_cache(org_id)
 
 
 def _conn(db: Session, org_id: str, integration_id: str) -> Connection | None:
@@ -105,6 +118,8 @@ def list_integrations(db: DB, p: Me) -> list[dict[str, Any]]:
                 "name": integ.name,
                 "description": integ.description,
                 "docs_url": integ.docs_url,
+                "category": integ.category,
+                "feeds": sorted(integ.feeds),
                 "requires_connection": integ.requires_connection,
                 "connected": (not integ.requires_connection) or c is not None,
                 "connection": None
@@ -142,9 +157,14 @@ def connect(integration_id: str, body: ConnectBody, db: DB, p: Admin) -> dict[st
     allowed_k = {f.key for f in integ.config_fields}
     if set(body.credentials) - allowed_c or set(body.config) - allowed_k:
         raise HTTPException(422, "Unknown credential or config field")
-    if any(len(v) > 2000 for v in [*body.credentials.values(), *body.config.values()]):
+    if any(len(v) > 8000 for v in body.credentials.values()) or any(len(v) > 2000 for v in body.config.values()):
         raise HTTPException(422, "Value too long")
     config = {k: v.strip() for k, v in body.config.items() if v.strip()}
+    for f in integ.config_fields:
+        if f.options and config.get(f.key, f.options[0]) not in f.options:
+            raise HTTPException(422, f"{f.label} must be one of: {', '.join(f.options)}")
+        if f.options and f.key not in config:
+            config[f.key] = f.options[0]
     if integration_id == "http_api":
         try:
             config["base_url"] = validate_base_url(config.get("base_url", ""))
@@ -155,7 +175,7 @@ def connect(integration_id: str, body: ConnectBody, db: DB, p: Admin) -> dict[st
     if existing and existing.credentials_enc:  # keep previously stored secrets that were not re-entered
         with contextlib.suppress(CredentialError):
             creds = {**decrypt(s, existing.credentials_enc), **creds}
-    required = [f.key for f in integ.credential_fields if "optional" not in f.label.lower()]
+    required = [f.key for f in integ.credential_fields if not f.optional and "optional" not in f.label.lower()]
     if any(k not in creds for k in required):
         raise HTTPException(422, "Missing required credentials")
     conn = existing or Connection(org_id=p.org.id, integration_id=integration_id)
@@ -168,6 +188,7 @@ def connect(integration_id: str, body: ConnectBody, db: DB, p: Admin) -> dict[st
         db.add(conn)
     audit(db, p, "integration.connected" if not existing else "integration.updated", integ.name)
     db.commit()
+    _feed_changed(p.org.id)
     return {"connected": True, "verified": verified, "identity": identity, "message": message}
 
 
@@ -209,6 +230,7 @@ def disconnect(integration_id: str, db: DB, p: Admin) -> None:
         db.delete(conn)
         audit(db, p, "integration.disconnected", INTEGRATIONS[integration_id].name if integration_id in INTEGRATIONS else integration_id)
         db.commit()
+        _feed_changed(p.org.id)
 
 
 # ============================================================== agents

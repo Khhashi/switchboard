@@ -57,6 +57,21 @@ describe("API client", () => {
 });
 
 describe("API proxy", () => {
+  it("forwards the feed key and OData query options only for feed paths", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response("{}", { status: 401, headers: { "www-authenticate": 'Basic realm="x"', "odata-version": "4.0" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const auth = { authorization: "Basic ZmVlZDpzYmZfeA==" };
+    const res = await GET(new NextRequest("http://localhost/api/feed/odata/Invoices?$top=10&$evil-x=1", { headers: auth }), ctx("feed/odata/Invoices"));
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain("%24top=10");
+    expect(String(url)).not.toContain("evil");
+    expect((init.headers as Headers).get("authorization")).toBe(auth.authorization);
+    expect(res.headers.get("www-authenticate")).toContain("Basic");
+    await GET(new NextRequest("http://localhost/api/agents", { headers: auth }), ctx("agents"));
+    expect((fetchMock.mock.calls[1][1].headers as Headers).get("authorization")).toBeNull();
+    expect((await GET(new NextRequest("http://localhost/api/feed/csv/../../x"), ctx("feed/csv/../../x"))).status).toBe(404);
+  });
+
   it("rejects paths that are not allowlisted", async () => {
     const res = await GET(new NextRequest("http://localhost/api/admin/secrets"), ctx("admin/secrets"));
     expect(res.status).toBe(404);

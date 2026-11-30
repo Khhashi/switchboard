@@ -1,4 +1,4 @@
-import type { Agent, AgentInput, AuditEvent, AuthState, Health, Integration, Me, Members, Role, Run } from "./types";
+import type { Agent, AgentInput, AuditEvent, AuthState, FeedKey, Health, Integration, Me, Members, Role, Run } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -80,4 +80,9 @@ export const api = {
   updateOrg: (name: string, retention_days: number) => request<Me>("org", json("PUT", { name, retention_days })),
   audit: () => request<AuditEvent[]>("org/audit"),
   deleteAllRuns: () => request<void>("org/runs", json("DELETE")),
+
+  // Power BI / Tableau feed
+  feedKeys: () => request<{ keys: FeedKey[]; sets: string[]; cache_minutes: number }>("org/feed-keys"),
+  createFeedKey: (name: string) => request<FeedKey & { key: string }>("org/feed-keys", json("POST", { name })),
+  revokeFeedKey: (id: string) => request<void>(`org/feed-keys/${id}`, json("DELETE")),
 };

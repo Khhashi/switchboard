@@ -62,6 +62,13 @@ Roles are enforced by the backend; the UI only hides what you can't do.
 |---|---|---|
 | Built-in | `get_current_time`, `calculator` (safe AST evaluator) | none |
 | Weather | `weather_forecast` (Open-Meteo) | none |
+| Demo accounting | `demo_list_customers`, `demo_list_invoices` — fixed sample data, labelled `Source = Demo` | none |
+| Tripletex | `tripletex_list_customers`, `tripletex_list_invoices`, ✍︎ `tripletex_create_customer` | consumer token + employee token (production or test) |
+| Fiken | `fiken_list_contacts`, `fiken_list_invoices`, ✍︎ `fiken_create_contact` | personal API token + company slug (Fiken's API is a paid add-on) |
+| PowerOffice Go | `poweroffice_list_customers`, `poweroffice_list_invoices` (read-only) | application, client and subscription keys (partner access) |
+| Visma eAccounting | `visma_list_customers`, `visma_list_invoices` (read-only) | client id/secret + refresh token; the rotated refresh token is saved automatically |
+| Unimicro / DNB Regnskap | `unimicro_list_customers`, `unimicro_list_invoices` (read-only; also Eika Regnskap, Azets Complete) | server client id + private key (signs an RS256 JWT) + CompanyKey |
+| HubSpot CRM | `hubspot_search_contacts`, `hubspot_list_deals`, ✍︎ `hubspot_create_contact` | private app token |
 | GitHub | `github_list_issues`, `github_get_issue`, `github_search_repositories`, ✍︎ `github_create_issue`, ✍︎ `github_comment_on_issue` | fine-grained PAT |
 | Slack | `slack_list_channels`, `slack_channel_history`, ✍︎ `slack_post_message` (optional channel allowlist) | bot token |
 | Custom HTTP API | `http_get`, ✍︎ `http_post` under a fixed base URL (optional path allowlist) | optional API key |
@@ -103,18 +110,36 @@ user message ──► Claude (tools = only those enabled on the agent)
 | Accountability | Audit log of sign-ins, invites, role changes, connections, agent changes, approvals (with who approved), cancellations and deletions. |
 | Web | Same-origin Next.js proxy with a path allowlist. CSP, HSTS (production), frame denial and nosniff headers. All model and tool text is rendered as React text, with no raw HTML (there's a test for this). |
 
+## Power BI, Tableau and Excel
+
+**Settings → Power BI and Tableau** gives admins a read-only data feed of everything connected, in one schema:
+
+| Table | Contents |
+|---|---|
+| `Customers` | customers/contacts from every accounting system and HubSpot (`Source` column says which) |
+| `Invoices` | outgoing invoices: number, customer, issue/due date, amount, outstanding, currency, paid |
+| `Deals` | HubSpot deals |
+| `Runs`, `Approvals` | your agents' runs (status, duration, tokens, tool calls) and every approval/rejection with who decided |
+| `Sources` | whether each connected system answered, with the error if not |
+
+- **Power BI Desktop:** Get data → OData feed → `https://<your-host>/api/feed/odata` → Basic, user `feed`, password = feed key.
+- **Tableau Desktop:** Connect → To a Server → OData → same URL, Username and Password (Tableau imports OData as an extract).
+- **Tableau Prep / anything else:** download `…/api/feed/csv/Invoices.csv` (and the other tables) and connect to the text file. Excel can also use Data → From OData Feed.
+
+Feed keys are created and revoked by admins, shown once and stored as a hash, rate-limited, and scoped to one organisation. Data from external systems is cached for 10 minutes. A system that fails shows up in `Sources` without breaking the other tables. Until a real accounting or CRM system is connected, `Customers` and `Invoices` contain the demo sample (never mixed with real rows). CSV cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so text from other systems cannot run as a spreadsheet formula.
+
 ## Tests
 
 ```bash
-cd backend && ruff check app tests && mypy app && pytest   # 65 tests
-cd frontend && npm run lint && npm run typecheck && npm test && npm run build   # 33 tests
+cd backend && ruff check app tests && mypy app && pytest   # 86 tests
+cd frontend && npm run lint && npm run typecheck && npm test && npm run build   # 34 tests
 ```
 
-The backend tests cover the approval flow (approve and reject; rejected calls are never sent), taint suspending auto-approval after an injected GitHub issue, tool allowlisting, argument validation, secret redaction, fence integrity, step limits, SSRF (including DNS rebinding and redirects), calculator sandboxing, credential encryption, and the API end to end in demo mode. Account tests cover sign-in being required everywhere, isolation between two organisations, every role boundary, CSRF, rate limiting, server-side logout, last-admin protection, one-time invites, encryption of run logs in the raw database, retention and the production setup token. External APIs are simulated with `httpx.MockTransport`.
+The backend tests cover the approval flow (approve and reject; rejected calls are never sent), taint suspending auto-approval after an injected GitHub issue, tool allowlisting, argument validation, secret redaction, fence integrity, step limits, SSRF (including DNS rebinding and redirects), calculator sandboxing, credential encryption, and the API end to end in demo mode. Account tests cover sign-in being required everywhere, isolation between two organisations, every role boundary, CSRF, rate limiting, server-side logout, last-admin protection, one-time invites, encryption of run logs in the raw database, retention and the production setup token. Accounting tests cover each system's sign-in flow (Tripletex session tokens, PowerOffice client credentials, Visma refresh-token rotation, a verifiable Unimicro RS256 client assertion and refusal of an unknown identity server), field mapping and øre conversion. Feed tests cover keys (admin-only, hashed, revocable), that a browser session is not enough, organisation isolation, OData metadata and paging, CSV formula neutralisation, and one failing source not breaking the others. External APIs are simulated with `httpx.MockTransport`.
 
 ## Limitations
 
-- **Not yet tested against live Slack, GitHub, Open-Meteo or Claude APIs** (the development sandbox had no access). The integrations follow the public API docs, but please verify them with real tokens.
+- **Not yet tested against live services** (Slack, GitHub, Open-Meteo, Claude, Tripletex, Fiken, PowerOffice, Visma, Unimicro, HubSpot — the development sandbox had no access), and not yet opened in Power BI or Tableau themselves. Everything follows the public API docs and is tested against simulated responses; verify with real accounts. PowerOffice, Visma and Unimicro need partner keys and their field names vary between versions, so those three are read-only and map several candidate field names.
 - Runs execute in FastAPI background tasks (single instance). Use a job queue for scale. The rate limiter is in-memory.
 - Sign-in is e-mail and password. No SSO (SAML/OIDC) or two-factor yet; add them before larger customers. Invites are links you send yourself (no e-mail sending).
 - One organisation per user. The rate limiters are per process.
