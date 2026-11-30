@@ -1,0 +1,97 @@
+"""A deterministic, keyword-driven stand-in model used when no API key is configured.
+
+It is NOT an AI model. It exists so the platform (tool calls, approvals, traces) can be
+explored without credentials, and every reply it produces is prefixed with "[Demo model]".
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import uuid
+from typing import Any
+
+from app.llm.base import LLM, LLMResponse, ToolSpec
+
+PREFIX = "[Demo model] "
+
+
+def _last_user_text(messages: list[dict[str, Any]]) -> str:
+    for m in reversed(messages):
+        if m["role"] == "user" and isinstance(m["content"], str):
+            return m["content"]
+    return ""
+
+
+def _pick_tool(text: str, tools: dict[str, ToolSpec]) -> tuple[str, dict[str, Any]] | None:
+    t = text.lower()
+    repo = re.search(r"\b([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})\b", text)
+    channel = re.search(r"\b(C[A-Z0-9]{8,11})\b", text)
+    if "slack_post_message" in tools and channel and re.search(r"\b(post|send|skriv|send|publiser)\b", t):
+        quoted = re.search(r"[\"“']([^\"”']{1,500})[\"”']", text)
+        return "slack_post_message", {"channel_id": channel.group(1), "text": quoted.group(1) if quoted else "Hello from Switchboard"}
+    if "github_create_issue" in tools and repo and re.search(r"\b(create|open|opprett|lag)\b", t):
+        quoted = re.search(r"[\"“']([^\"”']{1,200})[\"”']", text)
+        return "github_create_issue", {"owner": repo.group(1), "repo": repo.group(2), "title": quoted.group(1) if quoted else "New issue"}
+    if "github_list_issues" in tools and repo and re.search(r"issue|bug|sak", t):
+        return "github_list_issues", {"owner": repo.group(1), "repo": repo.group(2), "limit": 5}
+    if "slack_list_channels" in tools and re.search(r"channel|kanal", t):
+        return "slack_list_channels", {"limit": 20}
+    if "weather_forecast" in tools and re.search(r"weather|vær|forecast|temperatur", t):
+        loc = re.search(r"\b(?:in|i|for)\s+([A-ZÆØÅ][\wæøåÆØÅ-]+)", text)
+        return "weather_forecast", {"location": loc.group(1) if loc else "Oslo", "days": 3}
+    if "calculator" in tools:
+        for cand in reversed(re.findall(r"\(?-?\d[\d\s.()]*(?:[+\-*/^]\s*\(?-?\d[\d\s.()]*)+", text)):
+            expr = cand.replace("^", "**").strip()
+            try:
+                ast.parse(expr, mode="eval")
+                return "calculator", {"expression": expr}
+            except SyntaxError:
+                continue
+    if "get_current_time" in tools and re.search(r"time|klokk|tid|date|dato|dag", t):
+        tz = "Europe/Oslo" if re.search(r"oslo|norge|norway|norsk", t) else "UTC"
+        return "get_current_time", {"timezone": tz}
+    return None
+
+
+class DemoLLM(LLM):
+    name = "demo"
+    is_demo = True
+
+    def complete(self, *, model: str, system: str, messages: list[dict[str, Any]], tools: list[ToolSpec], max_tokens: int) -> LLMResponse:
+        last = messages[-1]
+        if last["role"] == "user" and isinstance(last["content"], list):  # tool results came back
+            parts = []
+            for block in last["content"]:
+                if block.get("type") == "tool_result":
+                    raw = block.get("content")
+                    text = raw if isinstance(raw, str) else json.dumps(raw)
+                    inner = re.search(r"<tool_output[^>]*>\n?([\s\S]*?)\n?</tool_output>", text)
+                    text = inner.group(1) if inner else text
+                    status = "failed" if block.get("is_error") else "returned"
+                    parts.append(f"The tool {status}:\n{text[:1500]}")
+            return LLMResponse([{"type": "text", "text": PREFIX + "\n\n".join(parts)}], "end_turn", model="demo")
+        pick = _pick_tool(_last_user_text(messages), {t.name: t for t in tools})
+        if pick:
+            name, args = pick
+            return LLMResponse(
+                [
+                    {"type": "text", "text": PREFIX + f"Calling `{name}`."},
+                    {"type": "tool_use", "id": f"toolu_demo_{uuid.uuid4().hex[:12]}", "name": name, "input": args},
+                ],
+                "tool_use",
+                model="demo",
+            )
+        names = ", ".join(t.name for t in tools) or "none"
+        return LLMResponse(
+            [
+                {
+                    "type": "text",
+                    "text": PREFIX + "I'm a scripted stand-in, not an AI model. Set ANTHROPIC_API_KEY for real "
+                    f"answers. I can demonstrate these tools by keyword: {names}.",
+                }
+            ],
+            "end_turn",
+            model="demo",
+        )

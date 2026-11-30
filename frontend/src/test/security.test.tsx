@@ -1,0 +1,82 @@
+import { render, screen } from "@testing-library/react";
+import { NextRequest } from "next/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { GET, POST } from "@/app/api/[...path]/route";
+import { RunTrace } from "@/components/run-trace";
+import { can } from "@/components/session";
+import { api } from "@/lib/api";
+import { safeNext } from "@/lib/safe-next";
+import type { Me, Run } from "@/lib/types";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const ctx = (path: string) => ({ params: Promise.resolve({ path: path.split("/") }) });
+
+describe("sign-in redirect", () => {
+  it("only allows destinations inside the app (no open redirect)", () => {
+    expect(safeNext("/app/runs/123")).toBe("/app/runs/123");
+    expect(safeNext("https://evil.example")).toBe("/app");
+    expect(safeNext("//evil.example")).toBe("/app");
+    expect(safeNext("/app/../../evil")).toBe("/app");
+    expect(safeNext(null)).toBe("/app");
+  });
+});
+
+describe("roles in the UI", () => {
+  const me = (role: Me["role"]) => ({ role }) as Me;
+  it("ranks admin > approver > member", () => {
+    expect(can(me("admin"), "approver")).toBe(true);
+    expect(can(me("approver"), "approver")).toBe(true);
+    expect(can(me("member"), "approver")).toBe(false);
+    expect(can(null, "member")).toBe(false);
+  });
+
+  it("hides approve/reject for people who may not decide", () => {
+    const run = {
+      id: "r", agent_id: "a", parent_run_id: null, status: "awaiting_approval", input: "", output: "", model: "m", is_demo: false,
+      tainted: false, llm_calls: 1, input_tokens: 0, output_tokens: 0, error: null, created_at: "", finished_at: null, steps: [],
+      pending: [{ id: "t1", name: "slack_post_message", input: { text: "hi" }, writes: true }],
+    } as Run;
+    render(<RunTrace run={run} onDecide={() => {}} canDecide={false} />);
+    expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
+    expect(screen.getByText(/only an approver or admin can decide/i)).toBeInTheDocument();
+  });
+});
+
+describe("API client", () => {
+  it("sends the CSRF header and same-origin credentials", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("[]", { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await api.agents();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/agents");
+    expect(init.credentials).toBe("same-origin");
+    expect(init.headers["X-Requested-With"]).toBe("switchboard");
+  });
+});
+
+describe("API proxy", () => {
+  it("rejects paths that are not allowlisted", async () => {
+    const res = await GET(new NextRequest("http://localhost/api/admin/secrets"), ctx("admin/secrets"));
+    expect(res.status).toBe(404);
+  });
+
+  it("forwards the session cookie and CSRF header, and passes Set-Cookie back", async () => {
+    const upstream = new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
+    upstream.headers.append("set-cookie", "sb_session=abc; HttpOnly; Path=/; SameSite=lax");
+    const fetchMock = vi.fn().mockResolvedValue(upstream);
+    vi.stubGlobal("fetch", fetchMock);
+    const req = new NextRequest("http://localhost/api/auth/login", {
+      method: "POST",
+      body: "{}",
+      headers: { cookie: "sb_session=old", "x-requested-with": "switchboard", "x-forwarded-for": "203.0.113.9, 10.0.0.1" },
+    });
+    const res = await POST(req, ctx("auth/login"));
+    const sent: Headers = fetchMock.mock.calls[0][1].headers;
+    expect(sent.get("cookie")).toBe("sb_session=old");
+    expect(sent.get("x-requested-with")).toBe("switchboard");
+    expect(sent.get("x-forwarded-for")).toBe("203.0.113.9");
+    expect(res.headers.get("set-cookie")).toContain("HttpOnly");
+  });
+});

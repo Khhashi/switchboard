@@ -1,0 +1,316 @@
+@import "tailwindcss";
+
+/*
+ * Switchboard design tokens. Light is the default; dark follows the OS or an explicit choice
+ * (data-theme on <html>). Any element can force a theme with data-theme="light" | "dark",
+ * which is how the landing page keeps its product window dark.
+ * - Primary action = ink on warm paper (dark mode: white on black). Signal orange is the brand accent; the success status is teal so it stays distinct from warning/error under red-green colour blindness (logo, focus, highlights, the main call to action).
+ * - Status colours mean status only. Integration colours identify systems.
+ * - Type: Geist Sans + Geist Mono. Scale 12 · 13 · 14 · 16 · 22; marketing display up to 76.
+ */
+@theme {
+  --color-bg: #fcfbf8;
+  --color-canvas: #f5f3ee;
+  --color-surface: #ffffff;
+  --color-surface-2: #f3f1ec;
+  --color-surface-3: #e9e6df;
+  --color-line: rgb(28 24 20 / 0.09);
+  --color-line-strong: rgb(28 24 20 / 0.16);
+  --color-fg: #1a1714;
+  --color-muted: #5f5a52;
+  --color-faint: #736d63;
+  --color-hover: rgb(28 24 20 / 0.035);
+  --color-hover-strong: rgb(28 24 20 / 0.065);
+  --color-ink: #1a1714;
+  --color-ink-hover: #34302a;
+  --color-on-ink: #fcfbf8;
+  --color-accent: #e8541c;
+  --color-accent-strong: #cf420c;
+  --color-accent-hover: #b8390a;
+  --color-accent-dim: rgb(232 84 28 / 0.1);
+  --color-accent-fg: #b83a0a;
+  --color-on-accent: #ffffff;
+  --color-cable-orange: #ee6a24;
+  --color-ok: #0a7d6c;
+  --color-ok-dim: rgb(14 146 124 / 0.1);
+  --color-warn: #a35c00;
+  --color-warn-dim: rgb(235 160 20 / 0.15);
+  --color-danger: #cf2f3a;
+  --color-danger-dim: rgb(207 47 58 / 0.08);
+  --color-cable-red: #e5484d;
+  --color-cable-green: #23a55a;
+  --color-cable-blue: #3a6ff2;
+  --color-cable-yellow: #e3a008;
+  --color-cable-teal: #0ea594;
+  --color-cable-violet: #8b5cf6;
+  --color-cable-grey: #8f897f;
+  --color-panel: #f5f3ee;
+  --color-panel-2: #ffffff;
+  --color-panel-line: rgb(28 24 20 / 0.09);
+  --color-sev-critical: #cf2f3a;
+  --color-sev-high: #d4581c;
+  --color-sev-medium: #a35c00;
+  --color-sev-low: #3a6ff2;
+  --color-sev-info: #8f897f;
+
+  --font-sans: var(--font-geist-sans, "Geist"), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono, "Geist Mono"), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #fcfbf8;
+  --color-canvas: #f5f3ee;
+  --color-surface: #ffffff;
+  --color-surface-2: #f3f1ec;
+  --color-surface-3: #e9e6df;
+  --color-line: rgb(28 24 20 / 0.09);
+  --color-line-strong: rgb(28 24 20 / 0.16);
+  --color-fg: #1a1714;
+  --color-muted: #5f5a52;
+  --color-faint: #736d63;
+  --color-hover: rgb(28 24 20 / 0.035);
+  --color-hover-strong: rgb(28 24 20 / 0.065);
+  --color-ink: #1a1714;
+  --color-ink-hover: #34302a;
+  --color-on-ink: #fcfbf8;
+  --color-accent: #e8541c;
+  --color-accent-strong: #cf420c;
+  --color-accent-hover: #b8390a;
+  --color-accent-dim: rgb(232 84 28 / 0.1);
+  --color-accent-fg: #b83a0a;
+  --color-on-accent: #ffffff;
+  --color-cable-orange: #ee6a24;
+  --color-ok: #0a7d6c;
+  --color-ok-dim: rgb(14 146 124 / 0.1);
+  --color-warn: #a35c00;
+  --color-warn-dim: rgb(235 160 20 / 0.15);
+  --color-danger: #cf2f3a;
+  --color-danger-dim: rgb(207 47 58 / 0.08);
+  --color-cable-red: #e5484d;
+  --color-cable-green: #23a55a;
+  --color-cable-blue: #3a6ff2;
+  --color-cable-yellow: #e3a008;
+  --color-cable-teal: #0ea594;
+  --color-cable-violet: #8b5cf6;
+  --color-cable-grey: #8f897f;
+  --color-panel: #f5f3ee;
+  --color-panel-2: #ffffff;
+  --color-panel-line: rgb(28 24 20 / 0.09);
+  --color-sev-critical: #cf2f3a;
+  --color-sev-high: #d4581c;
+  --color-sev-medium: #a35c00;
+  --color-sev-low: #3a6ff2;
+  --color-sev-info: #8f897f;
+  --shadow-card: 0 1px 2px rgb(28 24 20 / 0.05), 0 0 0 1px rgb(28 24 20 / 0.02);
+  --shadow-pop: 0 28px 70px -20px rgb(60 30 10 / 0.35), 0 0 0 1px rgb(28 24 20 / 0.07);
+  --glass-from: #ffffff;
+  --glass-to: #fffefb;
+  --glass-edge: rgb(255 255 255 / 0);
+  --grid-line: rgb(28 24 20 / 0.055);
+  --headline-from: #1a1714;
+  --headline-to: rgb(26 23 20 / 0.7);
+  --glow: rgb(232 84 28 / 0.16);
+  --glow-2: rgb(58 111 242 / 0.10);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: #0c0b0a;
+  --color-canvas: #11100e;
+  --color-surface: #161412;
+  --color-surface-2: #1c1a17;
+  --color-surface-3: #25221e;
+  --color-line: rgb(255 245 230 / 0.075);
+  --color-line-strong: rgb(255 245 230 / 0.13);
+  --color-fg: #f0ece6;
+  --color-muted: #a49d92;
+  --color-faint: #8a8378;
+  --color-hover: rgb(255 245 230 / 0.035);
+  --color-hover-strong: rgb(255 245 230 / 0.075);
+  --color-ink: #f5f1ea;
+  --color-ink-hover: #ffffff;
+  --color-on-ink: #0c0b0a;
+  --color-accent: #ff6a2b;
+  --color-accent-strong: #ff6a2b;
+  --color-accent-hover: #ff8247;
+  --color-accent-dim: rgb(255 106 43 / 0.14);
+  --color-accent-fg: #ff9a6b;
+  --color-on-accent: #170802;
+  --color-cable-orange: #ff8a4c;
+  --color-ok: #2fd6b6;
+  --color-ok-dim: rgb(47 214 182 / 0.12);
+  --color-warn: #f5b431;
+  --color-warn-dim: rgb(245 180 49 / 0.11);
+  --color-danger: #ff6369;
+  --color-danger-dim: rgb(255 99 105 / 0.1);
+  --color-cable-red: #ff6369;
+  --color-cable-green: #4cc46f;
+  --color-cable-blue: #6b9bff;
+  --color-cable-yellow: #f5b431;
+  --color-cable-teal: #2dd4bf;
+  --color-cable-violet: #a78bfa;
+  --color-cable-grey: #8a8378;
+  --color-panel: #11100e;
+  --color-panel-2: #161412;
+  --color-panel-line: rgb(255 245 230 / 0.075);
+  --color-sev-critical: #ff6369;
+  --color-sev-high: #ff8a4c;
+  --color-sev-medium: #f5b431;
+  --color-sev-low: #6b9bff;
+  --color-sev-info: #8a8378;
+  --shadow-card: inset 0 1px 0 rgb(255 245 230 / 0.04), 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-pop: 0 28px 70px -16px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 245 230 / 0.08);
+  --glass-from: rgb(255 245 230 / 0.035);
+  --glass-to: rgb(255 245 230 / 0.01);
+  --glass-edge: rgb(255 245 230 / 0.05);
+  --grid-line: rgb(255 245 230 / 0.04);
+  --headline-from: #ffffff;
+  --headline-to: rgb(255 245 230 / 0.6);
+  --glow: rgb(255 106 43 / 0.22);
+  --glow-2: rgb(107 155 255 / 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-bg: #0c0b0a;
+    --color-canvas: #11100e;
+    --color-surface: #161412;
+    --color-surface-2: #1c1a17;
+    --color-surface-3: #25221e;
+    --color-line: rgb(255 245 230 / 0.075);
+    --color-line-strong: rgb(255 245 230 / 0.13);
+    --color-fg: #f0ece6;
+    --color-muted: #a49d92;
+    --color-faint: #8a8378;
+    --color-hover: rgb(255 245 230 / 0.035);
+    --color-hover-strong: rgb(255 245 230 / 0.075);
+    --color-ink: #f5f1ea;
+    --color-ink-hover: #ffffff;
+    --color-on-ink: #0c0b0a;
+    --color-accent: #ff6a2b;
+    --color-accent-strong: #ff6a2b;
+    --color-accent-hover: #ff8247;
+    --color-accent-dim: rgb(255 106 43 / 0.14);
+    --color-accent-fg: #ff9a6b;
+    --color-on-accent: #170802;
+    --color-cable-orange: #ff8a4c;
+    --color-ok: #2fd6b6;
+    --color-ok-dim: rgb(47 214 182 / 0.12);
+    --color-warn: #f5b431;
+    --color-warn-dim: rgb(245 180 49 / 0.11);
+    --color-danger: #ff6369;
+    --color-danger-dim: rgb(255 99 105 / 0.1);
+    --color-cable-red: #ff6369;
+    --color-cable-green: #4cc46f;
+    --color-cable-blue: #6b9bff;
+    --color-cable-yellow: #f5b431;
+    --color-cable-teal: #2dd4bf;
+    --color-cable-violet: #a78bfa;
+    --color-cable-grey: #8a8378;
+    --color-panel: #11100e;
+    --color-panel-2: #161412;
+    --color-panel-line: rgb(255 245 230 / 0.075);
+    --color-sev-critical: #ff6369;
+    --color-sev-high: #ff8a4c;
+    --color-sev-medium: #f5b431;
+    --color-sev-low: #6b9bff;
+    --color-sev-info: #8a8378;
+    --shadow-card: inset 0 1px 0 rgb(255 245 230 / 0.04), 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-pop: 0 28px 70px -16px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 245 230 / 0.08);
+    --glass-from: rgb(255 245 230 / 0.035);
+    --glass-to: rgb(255 245 230 / 0.01);
+    --glass-edge: rgb(255 245 230 / 0.05);
+    --grid-line: rgb(255 245 230 / 0.04);
+    --headline-from: #ffffff;
+    --headline-to: rgb(255 245 230 / 0.6);
+    --glow: rgb(255 106 43 / 0.22);
+    --glow-2: rgb(107 155 255 / 0.12);
+  }
+}
+
+html,
+body {
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+[data-theme] {
+  color: var(--color-fg);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-gradient {
+  background: linear-gradient(180deg, var(--headline-from) 30%, var(--headline-to));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Signature: the patch-cable stripe, one colour per integration. */
+.cable-stripe {
+  background: linear-gradient(90deg,
+    var(--color-cable-red) 0 16.66%, var(--color-accent) 0 33.33%, var(--color-cable-yellow) 0 50%,
+    var(--color-cable-green) 0 66.66%, var(--color-cable-teal) 0 83.33%, var(--color-cable-blue) 0 100%);
+}
+
+.text-accent-gradient {
+  background: linear-gradient(100deg, var(--color-accent) 10%, #f08a2a 55%, var(--color-cable-red) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.card-glass {
+  background: linear-gradient(180deg, var(--glass-from), var(--glass-to));
+  border: 1px solid var(--color-line);
+  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow-card);
+}
+
+.bg-grid {
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, black 30%, transparent 75%);
+}
+
+@keyframes enter {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@keyframes pop {
+  from { opacity: 0; transform: scale(0.98); }
+}
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.animate-in { animation: enter 0.28s ease-out; }
+.animate-pop { animation: pop 0.14s ease-out; }
+.lamp-blink { animation: blink 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-in, .animate-pop, .lamp-blink { animation: none; }
+}

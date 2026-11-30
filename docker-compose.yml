@@ -1,0 +1,60 @@
+name: switchboard
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: switchboard
+      POSTGRES_USER: switchboard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-switchboard-dev-only}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U switchboard -d switchboard"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [internal]
+
+  backend:
+    build: ./backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://switchboard:${POSTGRES_PASSWORD:-switchboard-dev-only}@db:5432/switchboard
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      # Only the frontend proxy can reach the backend (internal network), so its
+      # X-Forwarded-For is trusted for per-person sign-in rate limits.
+      FORWARDED_ALLOW_IPS: "*"
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp, /home/switchboard]
+    working_dir: /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # No published port: the backend is reachable only through the frontend proxy.
+    networks: [internal, egress]
+
+  frontend:
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://backend:8000
+    depends_on: [backend]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks: [internal, egress]
+
+networks:
+  internal:
+    internal: true
+  egress: {}
+
+volumes:
+  pgdata:
