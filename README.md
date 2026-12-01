@@ -12,6 +12,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Khhashi/switchboard/actions/workflows/ci.yml"><img src="https://github.com/Khhashi/switchboard/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+</p>
+
+<p align="center">
   <img src="docs/images/approval.png" width="860" alt="An agent run paused on an approval card: the exact Slack message it wants to post, with Approve and Reject buttons">
 </p>
 
