@@ -61,13 +61,18 @@ def _request(settings: Settings, method: str, url: str, transport: httpx.BaseTra
             raise OAuthError(f"Refused {url[:200]}: {exc}") from exc
         headers.update(extra)
     try:
-        with httpx.Client(timeout=settings.http_timeout_seconds, follow_redirects=False, transport=transport) as c:
-            resp = c.request(method, target, headers=headers, extensions=extensions, **kw)
+        with (
+            httpx.Client(timeout=settings.http_timeout_seconds, follow_redirects=False, transport=transport) as c,
+            c.stream(method, target, headers=headers, extensions=extensions, **kw) as resp,
+        ):
+            body = bytearray()
+            for chunk in resp.iter_bytes():  # stop early instead of reading a huge answer into memory
+                body += chunk
+                if len(body) > MAX_BYTES:
+                    raise OAuthError("An answer during sign-in was too large")
+            return httpx.Response(resp.status_code, headers=resp.headers, content=bytes(body))
     except httpx.HTTPError as exc:
         raise OAuthError(f"Could not reach {urlsplit(url).hostname} ({type(exc).__name__})") from exc
-    if len(resp.content) > MAX_BYTES:
-        raise OAuthError("An answer during sign-in was too large")
-    return resp
 
 
 def _get_json(settings: Settings, url: str, transport: httpx.BaseTransport | None) -> dict[str, Any] | None:

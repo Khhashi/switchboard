@@ -135,6 +135,20 @@ def test_discovery_and_checks(fake: FakeOAuth) -> None:
         oa.discover(S, MCP, open_server)
 
 
+def test_too_large_answer_is_refused() -> None:
+    sent: list[int] = []
+
+    def huge() -> Any:
+        for _ in range(100):
+            sent.append(1)
+            yield b"x" * 100_000
+
+    transport = httpx.MockTransport(lambda r: httpx.Response(401, headers={"www-authenticate": "Bearer"}, content=huge()))
+    with pytest.raises(oa.OAuthError, match="too large"):
+        oa.discover(S, MCP, transport)
+    assert len(sent) < 20  # stopped early, didn't read all 10 MB
+
+
 def test_pkce_and_authorize_url() -> None:
     verifier, challenge = oa.pkce()
     assert 43 <= len(verifier) <= 128
