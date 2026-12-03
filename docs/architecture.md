@@ -80,7 +80,7 @@ flowchart TB
 | `app/api/routes.py` | Agents, runs, approvals, integrations and connections; builds a `ToolContext` per call |
 | `app/api/feed.py` | Feed keys, OData v4 service, CSV export, 10-minute cache per organisation |
 | `app/api/mcp.py` | Add, refresh and remove MCP servers |
-| `app/mcp/` | `client.py` (MCP over Streamable HTTP), `tools.py` (tool snapshots, naming, poisoning check), `catalog.py` (built-in + MCP tools per organisation) |
+| `app/mcp/` | `client.py` (MCP over Streamable HTTP), `tools.py` (tool snapshots, naming, poisoning check), `catalog.py` (built-in + MCP tools per organisation), `oauth.py` (sign-in: discovery, registration, PKCE, tokens) |
 | `app/runtime/engine.py` | The agent loop (below) |
 | `app/llm/` | `anthropic_llm.py` (Claude tool use), `demo_llm.py` (scripted, keyword-driven stand-in) |
 | `app/tools/` | `base.py` (Tool, Integration, ToolContext, shared schema helpers, token cache) and one module per integration, registered in `registry.py` |
@@ -158,6 +158,7 @@ erDiagram
     ORGANIZATION ||--o{ RUN : owns
     ORGANIZATION ||--o{ FEED_KEY : owns
     ORGANIZATION ||--o{ MCP_SERVER : connects
+    MCP_SERVER ||--o{ OAUTH_STATE : "pending sign-ins"
     ORGANIZATION ||--o{ AUDIT_EVENT : records
     AGENT ||--o{ RUN : runs
 
@@ -224,7 +225,16 @@ erDiagram
         string slug "tool name prefix"
         string url
         text auth_header "encrypted"
+        string auth_mode "header or oauth"
+        text oauth "encrypted tokens"
+        string status "ready or needs_auth"
         json tools "snapshot"
+    }
+    OAUTH_STATE {
+        string state_hash "sha256"
+        string user_id "who started it"
+        text verifier "encrypted PKCE"
+        datetime expires_at
     }
     AUDIT_EVENT {
         string org_id FK
@@ -296,7 +306,7 @@ sequenceDiagram
     SB->>SB: wrap as untrusted, redact secrets
 ```
 
-Each call opens its own short MCP session, so nothing is shared between runs or organisations. Details and safety rules: [mcp.md](mcp.md).
+Each call opens its own short MCP session, so nothing is shared between runs or organisations. Servers that use sign-in get their token through OAuth first; that flow has its own diagram in [mcp.md](mcp.md#signing-in-oauth), along with the safety rules.
 
 ## The data feed
 

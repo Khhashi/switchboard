@@ -75,7 +75,9 @@ MCP servers also appear in `GET /integrations`, with `id` `mcp:<server id>` and 
 | Method | Path | Who | Does |
 |---|---|---|---|
 | GET | `/mcp-servers` | member | Connected servers and their saved tools (never the key, only a hint) |
-| POST | `/mcp-servers` | admin | `{name, url, authorization?}`. Connects, fetches the tool list and saves it. `422` for a refused URL, `502` if the server can't be reached or says no; nothing is saved then |
+| POST | `/mcp-servers` | admin | `{name, url, authorization?}`. Connects, fetches the tool list and saves it. `422` for a refused URL, `502` if the server can't be reached or says no; nothing is saved then. With `{"oauth": true, client_id?, client_secret?}` it sets up sign-in instead and returns `authorize_url` for the browser |
+| POST | `/mcp-servers/{id}/connect` | admin | Start sign-in again for an OAuth server; returns `authorize_url` |
+| GET | `/mcp-oauth/callback?state&code` | admin who started the sign-in | Where the service sends the browser back. Exchanges the code, fetches tools and redirects to `/app/integrations?mcp=connected` (or `mcp=error&detail=…`) |
 | POST | `/mcp-servers/{id}/refresh` | admin | Fetch the tool list again; removed tools are taken off every agent |
 | DELETE | `/mcp-servers/{id}` | admin | Remove the server and its tools from every agent |
 
