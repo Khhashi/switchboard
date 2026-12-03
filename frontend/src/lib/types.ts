@@ -132,3 +132,12 @@ export interface FeedKey {
   created_at: string;
   last_used_at: string | null;
 }
+
+export type NotifyFormat = "slack" | "discord" | "ntfy" | "json";
+
+export interface NotifySettings {
+  enabled: boolean;
+  format: NotifyFormat;
+  host: string | null;
+  formats: NotifyFormat[];
+}

@@ -1,4 +1,4 @@
-import type { Agent, AgentInput, AuditEvent, AuthState, FeedKey, Health, Integration, Me, Members, Role, Run } from "./types";
+import type { Agent, AgentInput, AuditEvent, AuthState, FeedKey, Health, Integration, Me, Members, NotifyFormat, NotifySettings, Role, Run } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -79,6 +79,9 @@ export const api = {
   removeMember: (userId: string) => request<void>(`org/members/${userId}`, json("DELETE")),
   updateOrg: (name: string, retention_days: number) => request<Me>("org", json("PUT", { name, retention_days })),
   audit: () => request<AuditEvent[]>("org/audit"),
+  notifications: () => request<NotifySettings>("org/notifications"),
+  saveNotifications: (b: { url?: string; format: NotifyFormat; enabled: boolean }) => request<NotifySettings>("org/notifications", json("PUT", b)),
+  testNotifications: () => request<{ delivered: true }>("org/notifications/test", json("POST")),
   deleteAllRuns: () => request<void>("org/runs", json("DELETE")),
 
   // Power BI / Tableau feed

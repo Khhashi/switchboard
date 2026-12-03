@@ -46,6 +46,19 @@ def validate_base_url(url: str, *, allow_http: bool = False) -> str:
     return f"{parts.scheme}://{host}{port}{parts.path.rstrip('/')}"
 
 
+def validate_webhook_url(url: str) -> str:
+    """Validate a notification webhook URL. Like a base URL, but a query string is allowed
+    (some services, such as Microsoft Teams workflows, put a signature there)."""
+    url = url.strip()
+    if len(url) > 2000:
+        raise UnsafeURL("URL is too long")
+    parts = urlsplit(url)
+    if parts.fragment:
+        raise UnsafeURL("URL must not contain a fragment")
+    origin = validate_base_url(f"{parts.scheme}://{parts.netloc}")
+    return f"{origin}{parts.path}" + (f"?{parts.query}" if parts.query else "")
+
+
 def resolve_public(host: str, port: int) -> str:
     """Resolve host and return one IP, refusing if ANY resolved address is non-public."""
     try:

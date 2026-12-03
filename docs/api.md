@@ -33,6 +33,9 @@ When you run the backend locally, interactive docs with request and response sch
 | PUT | `/org/members/{user_id}` | admin | Change a role (the last admin can't be demoted) |
 | DELETE | `/org/members/{user_id}` | admin | Remove a member and sign them out |
 | PUT | `/org` | admin | Name and run-log retention (days) |
+| GET | `/org/notifications` | admin | Approval notifications: on/off, format, webhook host (never the URL) |
+| PUT | `/org/notifications` | admin | `{url?, format, enabled}`. Format is `slack`, `discord`, `ntfy` or `json`. Omit `url` to keep the saved one; `enabled: false` deletes it |
+| POST | `/org/notifications/test` | admin | Send a test message (502 with the reason if it fails) |
 | GET | `/org/audit` | admin | Audit log |
 | DELETE | `/org/runs` | admin | Delete every run log |
 | GET | `/org/feed-keys` | admin | Feed keys (never the key itself) and table names |

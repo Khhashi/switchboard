@@ -75,6 +75,16 @@ describe("API proxy", () => {
   it("rejects paths that are not allowlisted", async () => {
     const res = await GET(new NextRequest("http://localhost/api/admin/secrets"), ctx("admin/secrets"));
     expect(res.status).toBe(404);
+    const other = await GET(new NextRequest("http://localhost/api/org/notifications/x"), ctx("org/notifications/x"));
+    expect(other.status).toBe(404);
+  });
+
+  it("allows the notification settings endpoints", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await GET(new NextRequest("http://localhost/api/org/notifications"), ctx("org/notifications"));
+    await POST(new NextRequest("http://localhost/api/org/notifications/test", { method: "POST", body: "{}" }), ctx("org/notifications/test"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("forwards the session cookie and CSRF header, and passes Set-Cookie back", async () => {

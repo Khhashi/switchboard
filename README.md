@@ -28,6 +28,7 @@
 
 - **Agents with real integrations:** Tripletex, Fiken, PowerOffice Go, Visma eAccounting, Unimicro / DNB Regnskap, HubSpot, GitHub, Slack, weather and any REST API, through Claude's tool use.
 - **Human approval before every write:** creating a customer, posting a message, opening an issue. The run pauses and shows exactly what would be sent.
+- **A ping when something is waiting:** Slack, Discord, ntfy (push to your phone) or any webhook. The message names the agent and the action, never the data.
 - **A trace of every run:** each model call, tool call, input, output, approval (and who approved), token use and error.
 - **Built for teams:** organisations, sign-in, invite links and three roles (member, approver, admin). Every company's data is walled off.
 - **Power BI and Tableau:** a read-only OData / CSV feed with customers, invoices and deals from every connected system, plus agent runs and approvals.
@@ -91,6 +92,6 @@ docker-compose.yml   PostgreSQL + backend + frontend, backend not exposed public
 
 ## Status
 
-A hobby project, built to learn. It is tested (86 backend tests, 34 frontend tests) but **not yet tested against live services** or opened in Power BI and Tableau themselves; every integration follows the public API documentation and is tested against simulated responses. PowerOffice, Visma and Unimicro need partner keys and are read-only. See [Limitations](docs/development.md#limitations).
+A hobby project, built to learn. It is tested (101 backend tests, 35 frontend tests) but **not yet tested against live services** or opened in Power BI and Tableau themselves; every integration follows the public API documentation and is tested against simulated responses. PowerOffice, Visma and Unimicro need partner keys and are read-only. See [Limitations](docs/development.md#limitations).
 
-No license has been chosen yet, so all rights are reserved by default.
+Released under the [MIT License](LICENSE).

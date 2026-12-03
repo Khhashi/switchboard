@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, CheckCircle2, CircleMinus, Copy, Download, KeyRound, Loader2, Trash2, UserPlus, XCircle } from "lucide-react";
+import { BarChart3, BellRing, CheckCircle2, CircleMinus, Copy, Download, KeyRound, Loader2, Trash2, UserPlus, XCircle } from "lucide-react";
 import { useState } from "react";
 
 import { initials } from "@/components/agent-avatar";
@@ -13,7 +13,7 @@ import { fieldClass, Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
-import type { Role } from "@/lib/types";
+import type { NotifyFormat, Role } from "@/lib/types";
 import { cn, timeAgo } from "@/lib/utils";
 
 const ROLES: Role[] = ["member", "approver", "admin"];
@@ -41,6 +41,8 @@ const AUDIT_LABEL: Record<string, string> = {
   "runs.deleted_all": "Deleted all runs",
   "feed.key_created": "Created data feed key",
   "feed.key_revoked": "Revoked data feed key",
+  "notify.updated": "Set up approval notifications",
+  "notify.disabled": "Turned off approval notifications",
 };
 
 function errorText(e: unknown, fallback = "Something went wrong"): string {
@@ -128,6 +130,119 @@ function OrgSection() {
           {busy && <Loader2 className="animate-spin" />} Save
         </Button>
       </form>
+    </Section>
+  );
+}
+
+const NOTIFY_HELP: Record<NotifyFormat, { label: string; placeholder: string; hint: string }> = {
+  slack: { label: "Slack", placeholder: "https://hooks.slack.com/services/…", hint: "Slack → Apps → Incoming Webhooks → Add to a channel." },
+  discord: { label: "Discord", placeholder: "https://discord.com/api/webhooks/…", hint: "Channel settings → Integrations → Webhooks → New webhook." },
+  ntfy: { label: "ntfy (phone push)", placeholder: "https://ntfy.sh/a-long-random-topic", hint: "Install the free ntfy app and subscribe to the same topic. Use a long, hard-to-guess topic name." },
+  json: { label: "Other (JSON webhook)", placeholder: "https://example.com/hooks/switchboard", hint: "Receives a POST with event, agent, actions and a link. Works with Zapier, Make, n8n and similar." },
+};
+
+function NotifySection() {
+  const state = useAsync(() => api.notifications(), []);
+  const [format, setFormat] = useState<NotifyFormat | null>(null);
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState<"save" | "test" | "off" | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const current = state.data;
+  const fmt: NotifyFormat = format ?? current?.format ?? "slack";
+
+  async function run(kind: "save" | "test" | "off", fn: () => Promise<unknown>, ok: string) {
+    setBusy(kind);
+    setMsg(null);
+    try {
+      await fn();
+      state.reload();
+      setMsg({ ok: true, text: ok });
+    } catch (err) {
+      setMsg({ ok: false, text: errorText(err) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Section
+      title="Approval notifications"
+      description="Get a message when an agent is waiting for approval. It names the agent and the action, never the details: those stay behind the login."
+    >
+      {!current ? (
+        state.error ? <ErrorNote message={state.error} onRetry={state.reload} /> : <Skeleton className="h-24" />
+      ) : (
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(
+              "save",
+              async () => {
+                await api.saveNotifications({ url: url.trim() || undefined, format: fmt, enabled: true });
+                setUrl("");
+              },
+              "Saved. Send a test to check it arrives.",
+            );
+          }}
+        >
+          {current.enabled && (
+            <p className="flex items-center gap-2 text-[13px]">
+              <BellRing className="size-4 text-ok" /> On · {NOTIFY_HELP[current.format].label} · <span className="font-mono text-[12px] text-muted">{current.host}</span>
+            </p>
+          )}
+          <Field label="Send to">
+            <select aria-label="Notification service" className={cn(fieldClass, "w-auto pr-7")} value={fmt} onChange={(e) => setFormat(e.target.value as NotifyFormat)}>
+              {current.formats.map((f) => (
+                <option key={f} value={f}>
+                  {NOTIFY_HELP[f].label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label="Webhook URL"
+            hint={`${NOTIFY_HELP[fmt].hint}${current.enabled ? " Leave empty to keep the saved URL." : ""} The URL is stored encrypted and never shown again.`}
+          >
+            <Input
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
+              required={!current.enabled}
+              maxLength={2000}
+              placeholder={current.enabled ? "•••••• saved" : NOTIFY_HELP[fmt].placeholder}
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          </Field>
+          {msg && (
+            <p role="status" className={cn("text-[12.5px]", msg.ok ? "text-ok" : "text-danger")}>
+              {msg.text}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" variant="primary" disabled={busy !== null}>
+              {busy === "save" && <Loader2 className="animate-spin" />} Save
+            </Button>
+            {current.enabled && (
+              <>
+                <Button type="button" disabled={busy !== null} onClick={() => run("test", () => api.testNotifications(), "Test sent. Check the channel.")}>
+                  {busy === "test" && <Loader2 className="animate-spin" />} Send test
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy !== null}
+                  onClick={() => run("off", () => api.saveNotifications({ format: fmt, enabled: false }), "Notifications turned off. The URL was deleted.")}
+                >
+                  Turn off
+                </Button>
+              </>
+            )}
+          </div>
+        </form>
+      )}
     </Section>
   );
 }
@@ -566,6 +681,7 @@ export default function SettingsPage() {
         <MembersSection />
         <div className="space-y-4">
           {admin && <OrgSection />}
+          {admin && <NotifySection />}
           <PrivacySection />
         </div>
         {admin && <DataFeedSection />}

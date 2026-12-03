@@ -24,7 +24,7 @@ const ALLOWED = new RegExp(
       `agents(\\/${U}(\\/runs)?)?`,
       `runs(\\/${U}(\\/(decisions|cancel))?)?`,
       "auth\\/(state|setup|login|logout|me|password|invite|accept-invite)",
-      `org(\\/(members(\\/${U})?|invites(\\/${U})?|feed-keys(\\/${U})?|audit|runs))?`,
+      `org(\\/(members(\\/${U})?|invites(\\/${U})?|feed-keys(\\/${U})?|notifications(\\/test)?|audit|runs))?`,
       FEED.source,
     ].join("|") +
     ")$",

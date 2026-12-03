@@ -14,9 +14,10 @@ from sqlalchemy.orm import Session
 from app.api.auth import Admin, Approver, Me, Principal, audit, csrf_guard
 from app.config import Settings, get_settings
 from app.core.crypto import CredentialError, decrypt, encrypt, hint
+from app.core.notify import notify_approval
 from app.core.ratelimit import RateLimiter
 from app.core.ssrf import UnsafeURL, validate_base_url
-from app.db import Agent, Connection, Run, get_db, sessions
+from app.db import Agent, Connection, Organization, Run, get_db, sessions
 from app.llm.anthropic_llm import AnthropicLLM
 from app.llm.base import LLM
 from app.llm.demo_llm import DemoLLM
@@ -29,6 +30,7 @@ DB = Annotated[Session, Depends(get_db)]
 
 # Test hooks: replaced in tests to avoid network access.
 TOOL_TRANSPORT: httpx.BaseTransport | None = None
+NOTIFY_TRANSPORT: httpx.BaseTransport | None = None  # tests replace this
 
 
 def make_llm(settings: Settings) -> LLM:
@@ -380,6 +382,20 @@ def _drive(run_id: str, decisions: dict[str, bool] | None = None, decided_by: st
             db.rollback()
             run.status, run.error = "failed", f"Internal error: {type(exc).__name__}"
             db.commit()
+            return
+        if run.status == "awaiting_approval":
+            org = db.get(Organization, run.org_id)
+            if org and org.notify_url:
+                notify_approval(
+                    s,
+                    url=org.notify_url,
+                    fmt=org.notify_format,
+                    org_name=org.name,
+                    agent_name=agent.name,
+                    run_id=run.id,
+                    tools=[c["name"] for c in run.pending.get("calls", [])],
+                    transport=NOTIFY_TRANSPORT,
+                )
 
 
 @router.post("/agents/{agent_id}/runs", status_code=202)

@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # Used to encrypt integration credentials at rest (Fernet). Required in production.
     app_secret_key: SecretStr | None = None
     environment: str = "development"
+    # Public address of the web app, used for links in notifications.
+    app_url: str = "http://localhost:3000"
+    notify_timeout_seconds: float = 5.0
 
     # Accounts and sessions
     session_hours: int = 12

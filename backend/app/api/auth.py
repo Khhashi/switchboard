@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -21,8 +22,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.core.notify import FORMATS, NotifyError, send
 from app.core.passwords import DUMMY_HASH, hash_password, new_token, token_hash, verify_password
 from app.core.ratelimit import RateLimiter
+from app.core.ssrf import UnsafeURL, validate_webhook_url
 from app.db import ROLES, AuditEvent, AuthSession, Invite, Membership, Organization, Run, User, get_db, now
 from app.seed import seed_examples
 
@@ -438,6 +441,71 @@ def update_org(body: OrgBody, p: Admin, db: DB) -> dict[str, Any]:
 
     purge(db)
     return me_out(p)
+
+
+class NotifyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str | None = Field(default=None, max_length=2000)  # None/omitted keeps the saved URL
+    format: str = "slack"
+    enabled: bool = True
+
+
+def _notify_out(org: Organization) -> dict[str, Any]:
+    url = org.notify_url or ""
+    host = urlsplit(url).hostname if url else None
+    # Never return the URL itself: it is a secret. Showing the host is enough to recognise it.
+    return {"enabled": bool(url), "format": org.notify_format or "slack", "host": host, "formats": list(FORMATS)}
+
+
+@router.get("/org/notifications")
+def get_notifications(p: Admin) -> dict[str, Any]:
+    return _notify_out(p.org)
+
+
+@router.put("/org/notifications")
+def put_notifications(body: NotifyBody, p: Admin, db: DB) -> dict[str, Any]:
+    if body.format not in FORMATS:
+        raise HTTPException(422, f"Format must be one of: {', '.join(FORMATS)}")
+    if not body.enabled:
+        p.org.notify_url = None
+        audit(db, p, "notify.disabled")
+    else:
+        url = body.url.strip() if body.url else p.org.notify_url
+        if not url:
+            raise HTTPException(422, "Enter the webhook URL")
+        try:
+            url = validate_webhook_url(url)
+        except UnsafeURL as exc:
+            raise HTTPException(422, str(exc)) from exc
+        p.org.notify_url, p.org.notify_format = url, body.format
+        audit(db, p, "notify.updated", f"{body.format} → {urlsplit(url).hostname}")
+    db.commit()
+    return _notify_out(p.org)
+
+
+@router.post("/org/notifications/test")
+def test_notifications(p: Admin) -> dict[str, Any]:
+    if not p.org.notify_url:
+        raise HTTPException(400, "Save a webhook first")
+    from app.api import routes  # late import: routes imports this module
+
+    s = get_settings()
+    link = f"{s.app_url.rstrip('/')}/app"
+    text = f"Switchboard: test notification for {p.org.name}. Approval requests will show up here."
+    try:
+        send(
+            s,
+            p.org.notify_url,
+            p.org.notify_format,
+            title="Switchboard test",
+            text=text,
+            link=link,
+            data={"event": "test", "organisation": p.org.name, "url": link},
+            transport=routes.NOTIFY_TRANSPORT,
+        )
+    except NotifyError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"delivered": True}
 
 
 @router.get("/org/audit")

@@ -74,6 +74,10 @@ class Organization(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(120))
     retention_days: Mapped[int] = mapped_column(Integer, default=30)
+    # Where to send "approval needed" notifications. The URL is a secret (anyone holding a Slack
+    # webhook URL can post to the channel), so it is encrypted like credentials.
+    notify_url: Mapped[str | None] = mapped_column(EncryptedText(), nullable=True)
+    notify_format: Mapped[str] = mapped_column(String(16), default="slack")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
 
 
@@ -217,7 +221,28 @@ def init_db(url: str | None = None) -> Engine:
     _check_schema(_engine)
     _Session = sessionmaker(bind=_engine, expire_on_commit=False)
     Base.metadata.create_all(_engine)
+    _add_missing_columns(_engine)
     return _engine
+
+
+# Columns added after a table was first created. create_all() never alters existing tables,
+# so an older database gets them here. (A bigger project would use Alembic migrations.)
+_ADDED_COLUMNS = {
+    "organizations": {
+        "notify_url": "TEXT",
+        "notify_format": "VARCHAR(16) NOT NULL DEFAULT 'slack'",
+    },
+}
+
+
+def _add_missing_columns(engine: Engine) -> None:
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, columns in _ADDED_COLUMNS.items():
+            existing = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in columns.items():
+                if name not in existing:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
 
 class SchemaError(RuntimeError):
