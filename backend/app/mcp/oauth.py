@@ -25,6 +25,7 @@ import hashlib
 import json
 import re
 import secrets
+import threading
 import time
 from typing import Any
 from urllib.parse import urlencode, urlsplit
@@ -293,12 +294,28 @@ def server_authorization(db: Any, settings: Settings, server: Any, transport: ht
     if not oauth.get("access_token") or server.status == "needs_auth":
         raise OAuthError("This server isn't connected. An admin needs to click Connect.")
     if needs_refresh(oauth):
-        try:
-            oauth = refresh(settings, oauth, transport)
-        except OAuthError:
-            server.status = "needs_auth"
-            db.commit()
-            raise
-        server.oauth = oauth
-        db.commit()
+        # Many services give a new refresh token each time and reject the old one. If two runs
+        # refreshed at once, the second would fail, so only one refreshes; the other then reads
+        # the new token from the database. (One lock per process: see Limitations in the docs.)
+        with _refresh_lock(server.id):
+            db.refresh(server)
+            oauth = dict(server.oauth or {})
+            if needs_refresh(oauth):
+                try:
+                    oauth = refresh(settings, oauth, transport)
+                except OAuthError:
+                    server.status = "needs_auth"
+                    db.commit()
+                    raise
+                server.oauth = oauth
+                db.commit()
     return bearer(oauth)
+
+
+_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def _refresh_lock(server_id: str) -> threading.Lock:
+    with _locks_guard:
+        return _locks.setdefault(server_id, threading.Lock())

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -12,10 +13,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app import db as dbmod
 from app.api import routes
 from app.config import Settings
+from app.db import McpServer
 from app.mcp import oauth as oa
 
 from .test_api import client  # noqa: F401  (fixture)
@@ -198,8 +201,11 @@ def test_server_authorization_refreshes_and_saves(fake: FakeOAuth) -> None:
         def commit(self) -> None:
             self.commits += 1
 
+        def refresh(self, obj: Any) -> None:
+            pass
+
     db = Db()
-    server = SimpleNamespace(auth_mode="oauth", status="ready", oauth={**_signed_in(fake), "expires_at": time.time() - 1})
+    server = SimpleNamespace(id="s1", auth_mode="oauth", status="ready", oauth={**_signed_in(fake), "expires_at": time.time() - 1})
     assert oa.server_authorization(db, S, server, fake.transport) == "Bearer at-2"
     assert server.oauth["access_token"] == "at-2" and db.commits == 1
 
@@ -209,8 +215,43 @@ def test_server_authorization_refreshes_and_saves(fake: FakeOAuth) -> None:
         oa.server_authorization(db, S, server, fake.transport)
     assert server.status == "needs_auth"
 
-    keyed = SimpleNamespace(auth_mode="header", auth_header="Bearer k")
+    keyed = SimpleNamespace(id="k", auth_mode="header", auth_header="Bearer k")
     assert oa.server_authorization(db, S, keyed) == "Bearer k"
+
+
+def test_two_runs_refresh_only_once(client: TestClient, fake: FakeOAuth) -> None:  # noqa: F811
+    """Two runs need a fresh token at the same moment: only one may use the refresh token."""
+    org_id = client.get("/api/auth/me").json()["org"]["id"]
+    with dbmod.sessions()() as db:
+        server = McpServer(org_id=org_id, name="N", slug="n", url=MCP, auth_mode="oauth", tools=[])
+        server.oauth = {**_signed_in(fake), "expires_at": time.time() - 1}
+        db.add(server)
+        db.commit()
+        server_id = server.id
+
+    slow = fake.handle
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if str(req.url).endswith("/token"):
+            time.sleep(0.2)  # make the two refreshes overlap
+        return slow(req)
+
+    transport = httpx.MockTransport(handle)
+    results: list[str] = []
+
+    def use() -> None:
+        with dbmod.sessions()() as db:
+            results.append(oa.server_authorization(db, S, db.get(McpServer, server_id), transport))
+
+    threads = [threading.Thread(target=use) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == ["Bearer at-2", "Bearer at-2"]
+    assert sum(r["grant_type"] == ["refresh_token"] for r in fake.token_requests) == 1
+    with dbmod.sessions()() as db:
+        assert db.get(McpServer, server_id).status == "ready"
 
 
 def test_existing_mcp_table_gets_oauth_columns(tmp_path) -> None:  # type: ignore[no-untyped-def]
