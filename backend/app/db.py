@@ -152,11 +152,29 @@ class McpServer(Base):
     slug: Mapped[str] = mapped_column(String(16))  # prefix of the tool names agents see
     url: Mapped[str] = mapped_column(String(2000))
     auth_header: Mapped[str | None] = mapped_column(EncryptedText(), nullable=True)  # e.g. "Bearer …"
+    auth_mode: Mapped[str] = mapped_column(String(10), default="header")  # header | oauth
+    # OAuth: endpoints, client registration and tokens, all encrypted. See app/mcp/oauth.py.
+    oauth: Mapped[dict[str, Any] | None] = mapped_column(EncryptedJSON(), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="ready")  # ready | needs_auth
     auth_hint: Mapped[str] = mapped_column(String(40), default="")
     server_name: Mapped[str] = mapped_column(String(200), default="")  # what the server calls itself
     tools: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     synced_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
+
+
+class OAuthState(Base):
+    """One pending "Connect" sign-in. Single use, expires after 10 minutes, and bound to the admin
+    who started it, so a sign-in link can't be finished by someone else (login CSRF)."""
+
+    __tablename__ = "oauth_states"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    state_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    server_id: Mapped[str] = mapped_column(ForeignKey("mcp_servers.id", ondelete="CASCADE"))
+    user_id: Mapped[str] = mapped_column(String(36))
+    verifier: Mapped[str] = mapped_column(EncryptedText())  # PKCE code_verifier
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
 class AuditEvent(Base):
@@ -251,13 +269,21 @@ _ADDED_COLUMNS = {
         "notify_url": "TEXT",
         "notify_format": "VARCHAR(16) NOT NULL DEFAULT 'slack'",
     },
+    "mcp_servers": {
+        "auth_mode": "VARCHAR(10) NOT NULL DEFAULT 'header'",
+        "oauth": "TEXT",
+        "status": "VARCHAR(20) NOT NULL DEFAULT 'ready'",
+    },
 }
 
 
 def _add_missing_columns(engine: Engine) -> None:
     insp = inspect(engine)
+    tables = set(insp.get_table_names())
     with engine.begin() as conn:
         for table, columns in _ADDED_COLUMNS.items():
+            if table not in tables:
+                continue  # create_all() makes new tables complete
             existing = {c["name"] for c in insp.get_columns(table)}
             for name, ddl in columns.items():
                 if name not in existing:

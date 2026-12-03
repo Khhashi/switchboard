@@ -25,6 +25,7 @@ import hashlib
 import json
 import re
 import secrets
+import time
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -226,3 +227,78 @@ def authorize_url(settings: Settings, oauth: dict[str, Any], state: str, challen
         params["scope"] = oauth["scope"]
     sep = "&" if "?" in oauth["authorization_endpoint"] else "?"
     return f"{oauth['authorization_endpoint']}{sep}{urlencode(params)}"
+
+
+# ---------------------------------------------------------------------------- 4 + 5. tokens
+def _token_request(
+    settings: Settings, oauth: dict[str, Any], form: dict[str, str], transport: httpx.BaseTransport | None
+) -> dict[str, Any]:
+    form = {**form, "client_id": oauth["client_id"], "resource": oauth["resource"]}
+    headers: dict[str, str] = {}
+    if oauth.get("client_secret"):
+        if oauth.get("client_auth") == "client_secret_basic":
+            raw = f"{oauth['client_id']}:{oauth['client_secret']}".encode()
+            headers["Authorization"] = "Basic " + base64.b64encode(raw).decode()
+        else:
+            form["client_secret"] = oauth["client_secret"]
+    resp = _request(settings, "POST", oauth["token_endpoint"], transport, data=form, headers=headers)
+    try:
+        body = resp.json()
+    except ValueError:
+        body = {}
+    if resp.status_code != 200 or not isinstance(body, dict) or not body.get("access_token"):
+        reason = str(body.get("error", "")) if isinstance(body, dict) else ""
+        raise OAuthError(f"The sign-in server refused the token request{f' ({reason[:60]})' if reason else ''}")
+    if str(body.get("token_type", "bearer")).lower() != "bearer":
+        raise OAuthError("The sign-in server issued a token type Switchboard can't use")
+    try:
+        lifetime = max(60, min(int(body.get("expires_in") or 3600), 60 * 60 * 24 * 30))
+    except (TypeError, ValueError):
+        lifetime = 3600
+    return {
+        **oauth,
+        "access_token": str(body["access_token"]),
+        "refresh_token": str(body.get("refresh_token") or oauth.get("refresh_token") or ""),  # some servers rotate it
+        "expires_at": time.time() + lifetime,
+    }
+
+
+def exchange_code(
+    settings: Settings, oauth: dict[str, Any], code: str, verifier: str, transport: httpx.BaseTransport | None = None
+) -> dict[str, Any]:
+    form = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri(settings), "code_verifier": verifier}
+    return _token_request(settings, oauth, form, transport)
+
+
+def refresh(settings: Settings, oauth: dict[str, Any], transport: httpx.BaseTransport | None = None) -> dict[str, Any]:
+    if not oauth.get("refresh_token"):
+        raise OAuthError("The sign-in has expired. Connect the server again.")
+    return _token_request(settings, oauth, {"grant_type": "refresh_token", "refresh_token": oauth["refresh_token"]}, transport)
+
+
+def needs_refresh(oauth: dict[str, Any]) -> bool:
+    return float(oauth.get("expires_at") or 0) - 60 < time.time()
+
+
+def bearer(oauth: dict[str, Any]) -> str:
+    return f"Bearer {oauth['access_token']}"
+
+
+# ---------------------------------------------------------------------------- stored servers
+def server_authorization(db: Any, settings: Settings, server: Any, transport: httpx.BaseTransport | None = None) -> str:
+    """The Authorization header for a stored McpServer, refreshing an OAuth token if needed."""
+    if server.auth_mode != "oauth":
+        return str(server.auth_header or "")
+    oauth = dict(server.oauth or {})
+    if not oauth.get("access_token") or server.status == "needs_auth":
+        raise OAuthError("This server isn't connected. An admin needs to click Connect.")
+    if needs_refresh(oauth):
+        try:
+            oauth = refresh(settings, oauth, transport)
+        except OAuthError:
+            server.status = "needs_auth"
+            db.commit()
+            raise
+        server.oauth = oauth
+        db.commit()
+    return bearer(oauth)
