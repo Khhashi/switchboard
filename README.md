@@ -4,6 +4,9 @@
 
 <h1 align="center">Switchboard</h1>
 
+> [!WARNING]
+> **🚧 Under development.** Switchboard is a hobby project and a work in progress. Features may change, and it has not yet been tested against live accounting systems. Don't use it with real customer data yet.
+
 <p align="center"><b>AI agents that work in your systems, and ask first.</b></p>
 
 <p align="center">
