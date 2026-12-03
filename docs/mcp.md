@@ -11,8 +11,46 @@ MCP, the [Model Context Protocol](https://modelcontextprotocol.io), is an open s
 1. Go to **Integrations → MCP servers → Add MCP server** (admins only).
 2. Give it a name (it becomes the tool prefix, for example `helpdesk` → `mcp_helpdesk__create_ticket`).
 3. Paste the server URL. It must be `https://`.
-4. If the server needs a key, paste the whole header value, for example `Bearer abc123`. It is encrypted and never shown again.
-5. Switchboard connects, asks for the tool list and saves it. Open an agent → **Configure** to enable the tools.
+4. Choose how the service lets you in:
+   - **With a key:** paste the whole header value from the service's settings, for example `Bearer abc123`, or leave it empty for public servers. It is encrypted and never shown again.
+   - **By signing in:** you're sent to the service's sign-in page, approve access, and come straight back. Use this for services such as Notion, Linear or Atlassian that don't hand out keys.
+5. Switchboard asks for the tool list and saves it. Open an agent → **Configure** to enable the tools.
+
+![Adding a server that uses sign-in](images/mcp-sign-in.png)
+
+### Where does the key come from?
+
+From the service that runs the MCP server, never from Switchboard. Look in its settings for *API*, *Developer* or *Tokens*, or in the documentation of its MCP server. Services that use sign-in need no key at all.
+
+## Signing in (OAuth)
+
+Switchboard follows the [MCP authorization spec](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization):
+
+```mermaid
+sequenceDiagram
+    actor Admin
+    participant SB as Switchboard
+    participant MCP as MCP server
+    participant AS as Sign-in server
+    Admin->>SB: Add server, "By signing in"
+    SB->>MCP: initialize (no token)
+    MCP-->>SB: 401 + where its metadata is
+    SB->>MCP: protected resource metadata
+    SB->>AS: authorization server metadata
+    SB->>AS: register Switchboard (if no client ID was given)
+    SB-->>Admin: go to the sign-in page (PKCE challenge, state, resource)
+    Admin->>AS: sign in and approve
+    AS-->>Admin: back to Switchboard with a code
+    Admin->>SB: /api/mcp-oauth/callback?code&state
+    SB->>AS: code + PKCE verifier → access and refresh token
+    SB->>MCP: tools/list with the token
+```
+
+- **Tokens** are stored encrypted, never sent to the browser, and refreshed automatically a minute before they expire (one run at a time, so a rotating refresh token isn't used twice). If a refresh fails, the server shows **Not signed in** and tools report that it isn't connected until an admin clicks **Connect** again.
+- **PKCE (S256)** is required; a sign-in server that doesn't support it is refused. The code can only be exchanged by Switchboard, which holds the verifier.
+- **The `state`** is single-use, expires after 10 minutes and belongs to the admin who started the sign-in, so nobody else can finish it (or slip their own account in). Unfinished sign-ins are deleted by the hourly clean-up.
+- **Every URL** the metadata points to gets the same SSRF checks as the server URL, and the metadata must name the right issuer and resource.
+- **No client ID needed** for most services: Switchboard registers itself (dynamic client registration). If a service doesn't allow that, create an OAuth app in its developer settings with the redirect URL `<your APP_URL>/api/mcp-oauth/callback` and enter the client ID (and secret) under *Client ID*.
 
 Each organisation can add up to 10 servers with up to 50 tools each.
 
@@ -34,6 +72,7 @@ MCP servers are outside Switchboard, so their tools are handled with the same ca
 | **Tool poisoning:** a tool description that tries to instruct the AI ("ignore previous instructions…") | Descriptions are capped at 1,000 characters and checked when the server is added or refreshed. A tool that looks like it is giving orders is **left out** and shown to the admin with the reason. |
 | **Rug pull:** a server changes what a tool claims to do after you trusted it | Agents use the tool list saved when the admin added or refreshed the server, never a live one. Refreshing is explicit and recorded in the audit log, with how many tools were added, removed or changed. Tools that disappear are taken off every agent. |
 | **Hostile output** | Results are size-capped (2 MB per answer), wrapped as untrusted data, scanned for injection and redacted, exactly like built-in tools. |
+| **Stolen sign-in** | PKCE, a single-use `state` bound to the admin, metadata checks (issuer and resource must match). Details above. |
 | **Leaking the key** | The key is encrypted at rest, never returned by the API (only a hint like `Bear…1234`), and both the full header and the bare token are redacted from anything the server sends back. |
 | **SSRF** (using the server URL to reach internal machines) | https only; private, loopback, link-local and metadata addresses are refused; the connection is pinned to the checked IP; redirects are never followed. |
 | **Running code on the host** | Only remote servers are supported. Local "stdio" servers would mean Switchboard starting programs on its own machine. |
@@ -84,5 +123,5 @@ The run stops for approval; after you approve, the ticket exists on the server. 
 ## Limits
 
 - Tools only. MCP *resources* and *prompts* are not used yet.
-- No OAuth sign-in flow: servers that need OAuth must accept a token you paste as a header.
+- Sign-in is per organisation, not per person: everyone's agents use the admin's sign-in.
 - Tool arguments are checked by the MCP server, not by Switchboard (Switchboard only caps their size).

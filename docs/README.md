@@ -3,7 +3,7 @@
 | Document | What's in it |
 |---|---|
 | [Architecture](architecture.md) | All the diagrams: overview, components, a run step by step, data model, MCP, design decisions |
-| [MCP servers](mcp.md) | Connect any service that speaks MCP, and how Switchboard keeps that safe |
+| [MCP servers](mcp.md) | Connect any service that speaks MCP, with a key or by signing in, and how Switchboard keeps that safe |
 | [Integrations](integrations.md) | The built-in systems, and how to write your own integration |
 | [Security](security.md) | Threat model, how data is protected, where data goes, roles |
 | [Power BI and Tableau](data-feed.md) | Connecting BI tools, the shared schema, feed keys |
