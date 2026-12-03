@@ -2,6 +2,8 @@
 
 Admins connect systems under **Integrations** in the app. Credentials are encrypted on the server and never sent back to the browser; you only ever see a hint. **Test connection** calls the system and shows who you are connected as. Tools marked ✍︎ change data and wait for approval unless an agent explicitly auto-approves them.
 
+> **Need a system that isn't listed?** Connect it as an [MCP server](mcp.md) instead of writing code. Email, documents, ticket systems, databases and thousands of other services publish one.
+
 > None of the integrations below have been tested against live accounts yet. They follow each provider's public API documentation and are tested against simulated responses. Expect to adjust a detail the first time you connect a real account, and please report what you find.
 
 ## Accounting

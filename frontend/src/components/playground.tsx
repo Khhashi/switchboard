@@ -40,7 +40,9 @@ export function Playground({ agent, demoMode, canDecide = true }: { agent: Agent
     return () => clearTimeout(t);
   }, [last]);
 
-  useEffect(() => bottom.current?.scrollIntoView({ block: "nearest" }), [thread]);
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "nearest" });
+  }, [thread]);
 
   async function send(e?: React.FormEvent) {
     e?.preventDefault();

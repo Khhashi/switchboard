@@ -22,6 +22,7 @@ const ALLOWED = new RegExp(
       "health",
       "integrations(\\/[a-z_]{1,40}\\/(connection|test))?",
       `agents(\\/${U}(\\/runs)?)?`,
+      `mcp-servers(\\/${U}(\\/refresh)?)?`,
       `runs(\\/${U}(\\/(decisions|cancel))?)?`,
       "auth\\/(state|setup|login|logout|me|password|invite|accept-invite)",
       `org(\\/(members(\\/${U})?|invites(\\/${U})?|feed-keys(\\/${U})?|notifications(\\/test)?|audit|runs))?`,

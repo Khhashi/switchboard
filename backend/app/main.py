@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.auth import router as auth_router
 from app.api.feed import router as feed_router
+from app.api.mcp import router as mcp_router
 from app.api.routes import router
 from app.config import get_settings
 from app.core.redact import RedactingFilter
@@ -72,6 +73,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(feed_router)
+    app.include_router(mcp_router)
     app.include_router(router)
     return app
 

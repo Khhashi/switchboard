@@ -72,3 +72,15 @@ def resolve_public(host: str, port: int) -> str:
         if not _is_public(ipaddress.ip_address(ip.split("%")[0])):
             raise UnsafeURL(f"{host} resolves to a non-public address")
     return sorted(ips)[0]
+
+
+def pinned_target(url: str) -> tuple[str, dict[str, str], dict[str, str]]:
+    """For an already validated https URL: resolve the host to a public IP and return
+    (url pointing at that IP, extra headers, httpx extensions) so the request connects to
+    exactly the address that was checked. TLS still verifies the real hostname (SNI)."""
+    parts = urlsplit(url)
+    host, port = parts.hostname or "", parts.port or 443
+    ip = resolve_public(host, port)
+    netloc = f"[{ip}]" if ":" in ip else ip
+    target = f"https://{netloc}:{port}{parts.path}" + (f"?{parts.query}" if parts.query else "")
+    return target, {"Host": host if port == 443 else f"{host}:{port}"}, {"sni_hostname": host}

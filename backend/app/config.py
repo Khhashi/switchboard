@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     # Public address of the web app, used for links in notifications.
     app_url: str = "http://localhost:3000"
     notify_timeout_seconds: float = 5.0
+    # MCP servers. Private/local addresses are refused unless this is on (never in production).
+    mcp_allow_private_hosts: bool = False
+    mcp_max_servers: int = 10
+    mcp_max_tools_per_server: int = 50
 
     # Accounts and sessions
     session_hours: int = 12

@@ -43,6 +43,9 @@ const AUDIT_LABEL: Record<string, string> = {
   "feed.key_revoked": "Revoked data feed key",
   "notify.updated": "Set up approval notifications",
   "notify.disabled": "Turned off approval notifications",
+  "mcp.added": "Added an MCP server",
+  "mcp.refreshed": "Refreshed an MCP server's tools",
+  "mcp.removed": "Removed an MCP server",
 };
 
 function errorText(e: unknown, fallback = "Something went wrong"): string {

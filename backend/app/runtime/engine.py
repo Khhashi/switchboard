@@ -28,7 +28,7 @@ from app.config import Settings
 from app.core.redact import redact
 from app.db import Agent, Run, now
 from app.llm.base import LLM, LLMError, ToolSpec
-from app.tools.base import ToolContext, ToolError
+from app.tools.base import Integration, Tool, ToolContext, ToolError
 from app.tools.registry import TOOLS
 
 log = logging.getLogger(__name__)
@@ -60,10 +60,14 @@ def _event(kind: str, **data: Any) -> dict[str, Any]:
 
 
 class AgentEngine:
-    def __init__(self, settings: Settings, llm: LLM, contexts: ContextLoader) -> None:
+    def __init__(
+        self, settings: Settings, llm: LLM, contexts: ContextLoader, tools: dict[str, tuple[Integration, Tool]] | None = None
+    ) -> None:
         self.settings = settings
         self.llm = llm
         self.contexts = contexts
+        # Built-in tools plus the organisation's MCP tools (see app.mcp.catalog).
+        self.tools = tools if tools is not None else TOOLS
 
     # ------------------------------------------------------------------ public
     def start(self, db: Session, agent: Agent, text: str, parent: Run | None = None, started_by: str | None = None) -> Run:
@@ -114,7 +118,9 @@ class AgentEngine:
     def loop(self, db: Session, agent: Agent, run: Run) -> Run:
         deadline = time.monotonic() + self.settings.run_timeout_seconds
         max_steps = min(agent.max_steps, self.settings.max_steps_limit)
-        tools = [ToolSpec(TOOLS[n][1].name, TOOLS[n][1].description, TOOLS[n][1].schema()) for n in agent.tools if n in TOOLS]
+        tools = [
+            ToolSpec(self.tools[n][1].name, self.tools[n][1].description, self.tools[n][1].schema()) for n in agent.tools if n in self.tools
+        ]
         system = PLATFORM_RULES.format(now=now().isoformat(timespec="minutes"), instructions=agent.instructions or "(none)")
         try:
             while True:
@@ -167,7 +173,7 @@ class AgentEngine:
 
     # ------------------------------------------------------------------ internals
     def _gate(self, agent: Agent, call: dict[str, Any], run: Run) -> str:
-        entry = TOOLS.get(call["name"])
+        entry = self.tools.get(call["name"])
         if not entry or call["name"] not in agent.tools:
             return "execute"  # will be rejected inside _execute with an error result
         tool = entry[1]
@@ -184,7 +190,7 @@ class AgentEngine:
             steps.append(_event("tool_result", tool=name, tool_use_id=tool_use_id, ok=False, output=msg))
             return {"type": "tool_result", "tool_use_id": tool_use_id, "is_error": True, "content": msg}
 
-        entry = TOOLS.get(name)
+        entry = self.tools.get(name)
         if not entry or name not in agent.tools:
             return err(f"Tool '{name[:60]}' is not available to this agent.")
         integration, tool = entry

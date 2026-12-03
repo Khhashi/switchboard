@@ -12,12 +12,11 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
 from app.config import Settings
-from app.core.ssrf import UnsafeURL, resolve_public, validate_webhook_url
+from app.core.ssrf import UnsafeURL, pinned_target, validate_webhook_url
 
 log = logging.getLogger(__name__)
 
@@ -69,16 +68,11 @@ def send(
     extensions: dict[str, Any] = {}
     target = url
     if transport is None:  # real network: connect only to a validated public IP
-        parts = urlsplit(url)
-        host, port = parts.hostname or "", parts.port or 443
         try:
-            ip = resolve_public(host, port)
+            target, extra, extensions = pinned_target(url)
         except UnsafeURL as exc:
             raise NotifyError(str(exc)) from exc
-        netloc = f"[{ip}]" if ":" in ip else ip
-        target = f"https://{netloc}:{port}{parts.path}" + (f"?{parts.query}" if parts.query else "")
-        extensions = {"sni_hostname": host}
-        headers["Host"] = host if port == 443 else f"{host}:{port}"
+        headers.update(extra)
     try:
         with httpx.Client(timeout=settings.notify_timeout_seconds, follow_redirects=False, transport=transport) as c:
             resp = c.post(target, headers=headers, content=raw, json=body, extensions=extensions)

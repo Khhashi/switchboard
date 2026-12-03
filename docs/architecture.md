@@ -6,6 +6,25 @@ Switchboard is two services and a database:
 - **Backend** (FastAPI, SQLAlchemy, Pydantic): accounts, agents, the agent engine, integrations, the data feed.
 - **Database**: PostgreSQL in Docker, SQLite for local development.
 
+## At a glance
+
+```mermaid
+flowchart LR
+    U([Browser]) -->|"/ and /app"| FE[Next.js frontend]
+    BI([Power BI / Tableau]) -->|"/api/feed (feed key)"| FE
+    FE -->|"same-origin /api proxy<br/>allowlisted paths"| BE[FastAPI backend]
+    BE --> ENG[Agent engine]
+    ENG <-->|tool use| LLM[Claude API<br/>or demo model]
+    ENG -->|"only enabled tools<br/>writes need approval"| INT[Built-in integrations]
+    ENG -->|"same rules"| MCP[MCP servers]
+    INT --> EXT[(Tripletex · Fiken · HubSpot<br/>GitHub · Slack · REST APIs …)]
+    MCP --> ANY[(Any MCP service:<br/>email, docs, tickets, databases …)]
+    BE --> DB[(PostgreSQL / SQLite<br/>encrypted tokens and run logs)]
+    BE -.->|"approval needed"| NOTE([Slack · Discord · ntfy · webhook])
+```
+
+## Components
+
 ```mermaid
 flowchart TB
     subgraph Client
@@ -22,24 +41,29 @@ flowchart TB
     subgraph Backend["Backend (FastAPI)"]
         AUTH["auth.py<br/>sessions · roles · CSRF · audit"]
         ROUTES["routes.py<br/>agents · runs · integrations"]
+        MCPAPI["mcp.py<br/>MCP servers"]
         FEED["feed.py<br/>OData + CSV"]
         ENGINE["runtime/engine.py<br/>agent loop"]
         TOOLS["tools/*<br/>one module per integration"]
-        CORE["core/*<br/>crypto · ssrf · redact · retention"]
+        MCPC["mcp/*<br/>MCP client + tool snapshots"]
+        CORE["core/*<br/>crypto · ssrf · redact · notify · retention"]
     end
 
     DB[("Database<br/>encrypted tokens + run logs")]
     LLM["Claude API<br/>(or scripted demo model)"]
     EXT[("External systems")]
+    MCPS[("MCP servers")]
 
     B --> WEB & APP
     APP --> PROXY
     BI --> PROXY
     PROXY --> AUTH --> ROUTES
+    AUTH --> MCPAPI --> MCPC
     PROXY --> FEED
     ROUTES --> ENGINE
     ENGINE <--> LLM
     ENGINE --> TOOLS --> EXT
+    ENGINE --> MCPC --> MCPS
     FEED --> TOOLS
     ROUTES & FEED & AUTH --> DB
     TOOLS -. uses .-> CORE
@@ -55,10 +79,12 @@ flowchart TB
 | `app/api/auth.py` | Sign-in, sessions, invites, members, roles, audit log, the `current` / `require(role)` dependencies and CSRF guard |
 | `app/api/routes.py` | Agents, runs, approvals, integrations and connections; builds a `ToolContext` per call |
 | `app/api/feed.py` | Feed keys, OData v4 service, CSV export, 10-minute cache per organisation |
+| `app/api/mcp.py` | Add, refresh and remove MCP servers |
+| `app/mcp/` | `client.py` (MCP over Streamable HTTP), `tools.py` (tool snapshots, naming, poisoning check), `catalog.py` (built-in + MCP tools per organisation) |
 | `app/runtime/engine.py` | The agent loop (below) |
 | `app/llm/` | `anthropic_llm.py` (Claude tool use), `demo_llm.py` (scripted, keyword-driven stand-in) |
 | `app/tools/` | `base.py` (Tool, Integration, ToolContext, shared schema helpers, token cache) and one module per integration, registered in `registry.py` |
-| `app/core/` | `crypto.py` (Fernet), `passwords.py` (scrypt, tokens), `ssrf.py`, `redact.py`, `ratelimit.py`, `retention.py` |
+| `app/core/` | `crypto.py` (Fernet), `passwords.py` (scrypt, tokens), `ssrf.py`, `redact.py`, `notify.py` (approval notifications), `ratelimit.py`, `retention.py` |
 
 ## A run, from message to answer
 
@@ -131,6 +157,7 @@ erDiagram
     ORGANIZATION ||--o{ CONNECTION : owns
     ORGANIZATION ||--o{ RUN : owns
     ORGANIZATION ||--o{ FEED_KEY : owns
+    ORGANIZATION ||--o{ MCP_SERVER : connects
     ORGANIZATION ||--o{ AUDIT_EVENT : records
     AGENT ||--o{ RUN : runs
 
@@ -138,6 +165,8 @@ erDiagram
         string id PK
         string name
         int retention_days
+        text notify_url "encrypted"
+        string notify_format
     }
     USER {
         string id PK
@@ -189,6 +218,14 @@ erDiagram
         string prefix
         datetime last_used_at
     }
+    MCP_SERVER {
+        string org_id FK
+        string name
+        string slug "tool name prefix"
+        string url
+        text auth_header "encrypted"
+        json tools "snapshot"
+    }
     AUDIT_EVENT {
         string org_id FK
         string actor
@@ -236,6 +273,31 @@ classDiagram
 
 Systems whose tokens expire (Tripletex sessions, PowerOffice, Visma, Unimicro) cache access tokens in memory per credential set. Visma's refresh token rotates on every use, so the integration saves the new one through `save_credentials`, which re-encrypts it into the connection. See [integrations.md](integrations.md) to add your own.
 
+## MCP servers
+
+MCP (Model Context Protocol) is an open standard for giving AI agents tools. An admin adds a server's URL; Switchboard asks it which tools it has and stores that list. The tools then show up next to the built-in ones, named `mcp_<server>__<tool>`, and go through the same engine: allowlist per agent, argument size limit, approval for anything that isn't marked read-only, untrusted-output wrapping and redaction.
+
+```mermaid
+sequenceDiagram
+    actor Admin
+    actor Approver
+    participant SB as Switchboard
+    participant S as MCP server
+    Admin->>SB: Add server (URL + optional key)
+    SB->>S: initialize · tools/list
+    S-->>SB: tools with descriptions and schemas
+    SB->>SB: snapshot, flag suspicious descriptions
+    Note over SB: Later, during a run
+    SB->>SB: model calls mcp_helpdesk__create_ticket
+    SB->>SB: not read-only → wait for approval
+    Approver->>SB: Approve
+    SB->>S: initialize · tools/call create_ticket
+    S-->>SB: result
+    SB->>SB: wrap as untrusted, redact secrets
+```
+
+Each call opens its own short MCP session, so nothing is shared between runs or organisations. Details and safety rules: [mcp.md](mcp.md).
+
 ## The data feed
 
 `/api/feed/odata` serves the OData v4 JSON format with an XML `$metadata` document, which Power BI, Tableau Desktop and Excel read natively. `/api/feed/csv/<Table>.csv` serves the same rows as files for Tableau Prep. Rows from every connected system are mapped into one schema (`Customers`, `Invoices`, `Deals`) with a `Source` column; `Runs` and `Approvals` come from Switchboard's own database. Details: [data-feed.md](data-feed.md).
@@ -252,4 +314,7 @@ Systems whose tokens expire (Tripletex sessions, PowerOffice, Visma, Unimicro) c
 | **OData for BI** | The one format Power BI, Tableau Desktop and Excel all connect to without plugins. CSV covers Tableau Prep. |
 | **Demo data is never mixed with real data** | The demo ledger only feeds the BI tables while no real accounting or CRM system is connected. |
 | **A scripted demo model instead of a fake AI** | Lets the product be tried without an API key, and is labelled `[Demo model]` everywhere so nobody mistakes it for real analysis. |
+| **MCP instead of more hand-written integrations** | One standard opens thousands of services; the engine's approval and safety rules apply to every one of them. |
+| **Snapshot MCP tool lists** | A server can't change a tool's description after an admin trusted it ("rug pull"); refreshing is explicit and audited. |
+| **Remote MCP servers only** | Local (stdio) servers would mean running arbitrary programs on the server. |
 | **Read-only for systems we couldn't verify** | PowerOffice, Visma and Unimicro need partner access; reading wrong data is recoverable, writing it is not. |

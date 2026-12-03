@@ -58,8 +58,11 @@ class Tool:
     input_model: type[BaseModel]
     run: Callable[[ToolContext, Any], Any]
     writes: bool = False  # changes external state → requires human approval by default
+    raw_schema: dict[str, Any] | None = None  # tools from MCP servers bring their own JSON Schema
 
     def schema(self) -> dict[str, Any]:
+        if self.raw_schema is not None:
+            return json.loads(json.dumps(self.raw_schema))  # a copy
         s = self.input_model.model_json_schema()
         s.pop("title", None)
         return s

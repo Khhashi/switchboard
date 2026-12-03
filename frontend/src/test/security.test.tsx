@@ -79,12 +79,17 @@ describe("API proxy", () => {
     expect(other.status).toBe(404);
   });
 
-  it("allows the notification settings endpoints", async () => {
+  it("allows the notification and MCP endpoints", async () => {
     const fetchMock = vi.fn().mockImplementation(async () => new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     await GET(new NextRequest("http://localhost/api/org/notifications"), ctx("org/notifications"));
     await POST(new NextRequest("http://localhost/api/org/notifications/test", { method: "POST", body: "{}" }), ctx("org/notifications/test"));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const id = "0b9c5c1e-6f0a-4f43-9a51-2f7e3c2f1a10";
+    await GET(new NextRequest("http://localhost/api/mcp-servers"), ctx("mcp-servers"));
+    await POST(new NextRequest(`http://localhost/api/mcp-servers/${id}/refresh`, { method: "POST", body: "{}" }), ctx(`mcp-servers/${id}/refresh`));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const bad = await GET(new NextRequest("http://localhost/api/mcp-servers/x/refresh"), ctx("mcp-servers/x/refresh"));
+    expect(bad.status).toBe(404);
   });
 
   it("forwards the session cookie and CSRF header, and passes Set-Cookie back", async () => {

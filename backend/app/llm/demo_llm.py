@@ -24,7 +24,27 @@ def _last_user_text(messages: list[dict[str, Any]]) -> str:
     return ""
 
 
+def _pick_mcp(text: str, tools: dict[str, ToolSpec]) -> tuple[str, dict[str, Any]] | None:
+    """MCP tools: call the one whose name (or the part after "__") appears in the request,
+    with the first {...} JSON object in the request as its arguments."""
+    t = text.lower()
+    for name in sorted((n for n in tools if n.startswith("mcp_")), key=len, reverse=True):
+        short = name.split("__", 1)[-1].lower()
+        if name.lower() in t or re.search(rf"\b{re.escape(short)}\b", t):
+            args: dict[str, Any] = {}
+            if m := re.search(r"\{.*\}", text, re.S):
+                try:
+                    parsed = json.loads(m.group(0))
+                    args = parsed if isinstance(parsed, dict) else {}
+                except ValueError:
+                    args = {}
+            return name, args
+    return None
+
+
 def _pick_tool(text: str, tools: dict[str, ToolSpec]) -> tuple[str, dict[str, Any]] | None:
+    if hit := _pick_mcp(text, tools):
+        return hit
     t = text.lower()
     repo = re.search(r"\b([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})\b", text)
     channel = re.search(r"\b(C[A-Z0-9]{8,11})\b", text)

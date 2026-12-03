@@ -140,6 +140,25 @@ class FeedKey(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
+class McpServer(Base):
+    """A remote MCP server an admin connected. Its tool list is a snapshot taken when the admin
+    added or refreshed it, so a server cannot quietly change what a tool claims to do later."""
+
+    __tablename__ = "mcp_servers"
+    __table_args__ = (UniqueConstraint("org_id", "slug"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    slug: Mapped[str] = mapped_column(String(16))  # prefix of the tool names agents see
+    url: Mapped[str] = mapped_column(String(2000))
+    auth_header: Mapped[str | None] = mapped_column(EncryptedText(), nullable=True)  # e.g. "Bearer …"
+    auth_hint: Mapped[str] = mapped_column(String(40), default="")
+    server_name: Mapped[str] = mapped_column(String(200), default="")  # what the server calls itself
+    tools: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    synced_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=now)
+
+
 class AuditEvent(Base):
     """Who did what: sign-ins, approvals, connections, member and setting changes, deletions."""
 

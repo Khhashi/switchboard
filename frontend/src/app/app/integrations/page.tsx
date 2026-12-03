@@ -3,6 +3,7 @@
 import { CheckCircle2, ExternalLink, Loader2, Plug, RefreshCw, Unplug } from "lucide-react";
 import { useState } from "react";
 
+import { McpServers } from "@/components/mcp-servers";
 import { WriteBadge } from "@/components/run-trace";
 import { useSession } from "@/components/session";
 import { ErrorNote, PageHeader } from "@/components/shell";
@@ -181,7 +182,7 @@ const GROUPS: { title: string; description: string; match: (i: Integration) => b
     match: (i) => i.category === "accounting",
   },
   { title: "CRM", description: "Contacts and deals.", match: (i) => i.category === "crm" },
-  { title: "Other", description: "Built-in tools, developer tools and your own APIs.", match: (i) => !i.category || !["accounting", "crm"].includes(i.category) },
+  { title: "Other", description: "Built-in tools, developer tools and your own APIs.", match: (i) => !i.category || !["accounting", "crm", "mcp"].includes(i.category) },
 ];
 
 export default function IntegrationsPage() {
@@ -191,6 +192,7 @@ export default function IntegrationsPage() {
     <>
       <PageHeader title="Integrations" description="Connect the services your agents may use. Agents only see tools, never your credentials." />
       {integrations.error && <ErrorNote message={`Could not load integrations: ${integrations.error}`} onRetry={integrations.reload} />}
+      <McpServers canManage={canManage} onChange={integrations.reload} />
       {integrations.loading && <Skeleton className="h-64" />}
       {integrations.data &&
         GROUPS.map(({ title, description, match }) => {

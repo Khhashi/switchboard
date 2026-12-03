@@ -46,6 +46,9 @@ Set in `.env` (Docker) or the environment. Secrets are never sent to the browser
 | `CORS_ORIGINS` | `["http://localhost:3000"]` | Only needed if something other than the proxy calls the backend |
 | `MAX_STEPS_LIMIT`, `RUN_TIMEOUT_SECONDS`, `MAX_TOOL_OUTPUT_CHARS`, `MAX_OUTPUT_TOKENS`, `RUNS_PER_MINUTE` | see `.env.example` | Limits on every run |
 | `BACKEND_URL` | `http://localhost:8000` | Frontend → backend address (server side only) |
+| `APP_URL` | `http://localhost:3000` | Public address of the app, used for links in approval notifications |
+| `MCP_ALLOW_PRIVATE_HOSTS` | `false` | Development only: allow MCP servers on `localhost` or a private network. Ignored when `ENVIRONMENT=production` |
+| `MCP_MAX_SERVERS`, `MCP_MAX_TOOLS_PER_SERVER` | `10`, `50` | Limits per organisation and per server |
 | `NEXT_PUBLIC_FEED_ORIGIN` | the page's origin | Public address shown for the Power BI feed, if the app sits behind another proxy |
 
 ## Checks
@@ -84,10 +87,12 @@ backend/
       auth.py          sign-in, sessions, roles, members, audit, CSRF
       routes.py        agents, runs, approvals, integrations
       feed.py          Power BI / Tableau feed and feed keys
+      mcp.py           add, refresh and remove MCP servers
     runtime/engine.py  the agent loop
+    mcp/               MCP client, tool snapshots, tool catalog per organisation
     llm/               Claude and the scripted demo model
     tools/             base.py + one module per integration, registry.py
-    core/              crypto, passwords, ssrf, redact, ratelimit, retention
+    core/              crypto, passwords, ssrf, redact, notify, ratelimit, retention
   tests/
 frontend/
   src/
@@ -103,6 +108,7 @@ docs/                  this documentation
 
 ## Conventions
 
+- **Prefer MCP for new systems.** Write a built-in integration only when you need something MCP can't give, such as rows for the BI feed.
 - **One integration per file**, registered in `tools/registry.py`. See [integrations.md](integrations.md#writing-your-own-integration).
 - **Every tool input is a Pydantic model** with tight limits. If a value can be pattern-checked, it is.
 - **Anything that changes data is `writes=True`.** Don't make a tool read-only to dodge approval.
@@ -113,10 +119,11 @@ docs/                  this documentation
 
 ## Limitations
 
-- **Not yet tested against live services** (Claude, Tripletex, Fiken, PowerOffice, Visma, Unimicro, HubSpot, GitHub, Slack, Open-Meteo) and not yet opened in Power BI or Tableau themselves. Everything follows the public API docs and is tested against simulated responses; verify with real accounts.
+- **Not yet tested against live services** (MCP is tested against a real server built with the official Python SDK; not yet against Claude, Tripletex, Fiken, PowerOffice, Visma, Unimicro, HubSpot, GitHub, Slack, Open-Meteo) and not yet opened in Power BI or Tableau themselves. Everything follows the public API docs and is tested against simulated responses; verify with real accounts.
 - PowerOffice, Visma and Unimicro need partner keys, and their field names vary between versions, so they are read-only and map several candidate field names.
 - Runs execute in FastAPI background tasks on a single instance; rate limiters and token caches are in memory. Use a job queue and shared cache to scale out.
 - Sign-in is e-mail and password: no two-factor or SSO yet. Invites are links you send yourself.
 - One organisation per user; one connection per integration per organisation; OAuth consent flows are not built in (tokens are pasted).
 - Rotating `APP_SECRET_KEY` makes existing tokens and run logs unreadable (no key rotation yet).
-- The schema is created on startup; add Alembic migrations before production.
+- The schema is created on startup, with a small step that adds new columns to older databases; add Alembic migrations before production.
+- MCP: tools only (no resources or prompts), remote servers only, no OAuth sign-in flow (paste a token). See [mcp.md](mcp.md#limits).

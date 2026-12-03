@@ -20,7 +20,7 @@ export interface Integration {
   name: string;
   description: string;
   docs_url: string;
-  category?: "general" | "accounting" | "crm" | "developer";
+  category?: "general" | "accounting" | "crm" | "developer" | "mcp";
   feeds?: string[];
   requires_connection: boolean;
   connected: boolean;
@@ -140,4 +140,24 @@ export interface NotifySettings {
   format: NotifyFormat;
   host: string | null;
   formats: NotifyFormat[];
+}
+
+export interface McpTool {
+  name: string;
+  original: string;
+  description: string;
+  writes: boolean;
+  flagged: string[];
+}
+
+export interface McpServer {
+  id: string;
+  name: string;
+  slug: string;
+  url: string;
+  server_name: string;
+  auth_hint: string;
+  synced_at: string;
+  created_at: string;
+  tools: McpTool[];
 }

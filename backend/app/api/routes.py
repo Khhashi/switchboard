@@ -17,13 +17,14 @@ from app.core.crypto import CredentialError, decrypt, encrypt, hint
 from app.core.notify import notify_approval
 from app.core.ratelimit import RateLimiter
 from app.core.ssrf import UnsafeURL, validate_base_url
-from app.db import Agent, Connection, Organization, Run, get_db, sessions
+from app.db import Agent, Connection, McpServer, Organization, Run, get_db, sessions
 from app.llm.anthropic_llm import AnthropicLLM
 from app.llm.base import LLM
 from app.llm.demo_llm import DemoLLM
+from app.mcp.catalog import mcp_integrations, tool_catalog
 from app.runtime.engine import AgentEngine
 from app.tools.base import ToolContext, ToolError
-from app.tools.registry import INTEGRATIONS, TOOLS
+from app.tools.registry import INTEGRATIONS
 
 router = APIRouter(prefix="/api", dependencies=[Depends(csrf_guard)])
 DB = Annotated[Session, Depends(get_db)]
@@ -56,6 +57,14 @@ def _uuid(v: str) -> str:
 
 def context_loader(db: Session, settings: Settings, org_id: str):  # type: ignore[no-untyped-def]
     def load(integration_id: str) -> ToolContext | None:
+        if integration_id.startswith("mcp:"):
+            server = db.get(McpServer, integration_id[4:])
+            if not server or server.org_id != org_id:
+                return None
+            auth = server.auth_header or ""
+            # Both the header and the bare token are listed so either is redacted from tool output.
+            creds = {"authorization": auth, "token": auth.split(" ", 1)[-1]} if auth else {}
+            return ToolContext(settings, creds, {"url": server.url}, TOOL_TRANSPORT)
         integ = INTEGRATIONS[integration_id]
         if not integ.requires_connection:
             return ToolContext(settings, {}, {}, TOOL_TRANSPORT)
@@ -135,6 +144,25 @@ def list_integrations(db: DB, p: Me) -> list[dict[str, Any]]:
                 },
                 "credential_fields": [vars(f) for f in integ.credential_fields],
                 "config_fields": [vars(f) for f in integ.config_fields],
+                "tools": [
+                    {"name": t.name, "description": t.description, "writes": t.writes, "input_schema": t.schema()} for t in integ.tools
+                ],
+            }
+        )
+    for integ in mcp_integrations(db, p.org.id):  # MCP servers show up as integrations too
+        out.append(
+            {
+                "id": integ.id,
+                "name": integ.name,
+                "description": integ.description,
+                "docs_url": "",
+                "category": "mcp",
+                "feeds": [],
+                "requires_connection": True,
+                "connected": True,
+                "connection": None,
+                "credential_fields": [],
+                "config_fields": [],
                 "tools": [
                     {"name": t.name, "description": t.description, "writes": t.writes, "input_schema": t.schema()} for t in integ.tools
                 ],
@@ -248,10 +276,7 @@ class AgentBody(BaseModel):
 
     @field_validator("tools", "auto_approve")
     @classmethod
-    def known_tools(cls, v: list[str]) -> list[str]:
-        unknown = [t for t in v if t not in TOOLS]
-        if unknown:
-            raise ValueError(f"Unknown tools: {', '.join(unknown[:5])}")
+    def unique_tools(cls, v: list[str]) -> list[str]:
         return list(dict.fromkeys(v))
 
 
@@ -269,10 +294,14 @@ class AgentOut(BaseModel):
     updated_at: datetime
 
 
-def _apply(agent: Agent, body: AgentBody, s: Settings) -> None:
+def _apply(agent: Agent, body: AgentBody, s: Settings, db: Session) -> None:
     if body.model not in s.allowed_models:
         raise HTTPException(422, f"Model must be one of: {', '.join(s.allowed_models)}")
-    bad = [t for t in body.auto_approve if t not in body.tools or not TOOLS[t][1].writes]
+    catalog = tool_catalog(db, agent.org_id)
+    unknown = [t for t in body.tools if t not in catalog]
+    if unknown:
+        raise HTTPException(422, f"Unknown tools: {', '.join(unknown[:5])}")
+    bad = [t for t in body.auto_approve if t not in body.tools or not catalog[t][1].writes]
     if bad:
         raise HTTPException(422, "auto_approve may only contain enabled write tools")
     agent.name, agent.description, agent.instructions = body.name.strip(), body.description, body.instructions
@@ -288,7 +317,7 @@ def list_agents(db: DB, p: Me) -> list[Agent]:
 @router.post("/agents", response_model=AgentOut, status_code=201)
 def create_agent(body: AgentBody, db: DB, p: Admin) -> Agent:
     agent = Agent(org_id=p.org.id)
-    _apply(agent, body, get_settings())
+    _apply(agent, body, get_settings(), db)
     db.add(agent)
     audit(db, p, "agent.created", agent.name)
     db.commit()
@@ -310,7 +339,7 @@ def get_agent(agent_id: str, db: DB, p: Me) -> Agent:
 @router.put("/agents/{agent_id}", response_model=AgentOut)
 def update_agent(agent_id: str, body: AgentBody, db: DB, p: Admin) -> Agent:
     a = _agent(db, p, agent_id)
-    _apply(a, body, get_settings())
+    _apply(a, body, get_settings(), db)
     audit(db, p, "agent.updated", a.name)
     db.commit()
     return a
@@ -373,7 +402,7 @@ def _drive(run_id: str, decisions: dict[str, bool] | None = None, decided_by: st
         agent = db.get(Agent, run.agent_id) if run else None
         if not run or not agent:
             return
-        engine = AgentEngine(s, make_llm(s), context_loader(db, s, run.org_id))
+        engine = AgentEngine(s, make_llm(s), context_loader(db, s, run.org_id), tool_catalog(db, run.org_id))
         try:
             if decisions is not None:
                 engine.resume(db, agent, run, decisions, decided_by)
@@ -409,7 +438,7 @@ def start_run(agent_id: str, body: RunBody, background: BackgroundTasks, db: DB,
         parent = db.get(Run, _uuid(body.parent_run_id))
         if not parent or parent.agent_id != agent.id or parent.org_id != p.org.id:
             raise HTTPException(404, "Parent run not found")
-    engine = AgentEngine(s, make_llm(s), context_loader(db, s, p.org.id))
+    engine = AgentEngine(s, make_llm(s), context_loader(db, s, p.org.id), tool_catalog(db, p.org.id))
     run = engine.start(db, agent, body.input.strip(), parent, started_by=p.user.id)
     background.add_task(_drive, run.id)
     return run_out(run)

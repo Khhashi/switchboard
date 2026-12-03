@@ -117,7 +117,7 @@ export function AgentForm({
                 {integ.name}
               </span>
               {integ.connected ? (
-                <span className="text-[12.5px] text-muted">{integ.requires_connection ? integ.connection?.identity || "Connected" : "No account needed"}</span>
+                <span className="text-[12.5px] text-muted">{integ.category === "mcp" ? "MCP server" : integ.requires_connection ? integ.connection?.identity || "Connected" : "No account needed"}</span>
               ) : (
                 <Link href="/app/integrations" className="text-[12.5px] font-medium text-accent hover:underline">
                   Connect

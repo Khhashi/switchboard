@@ -1,4 +1,4 @@
-import type { Agent, AgentInput, AuditEvent, AuthState, FeedKey, Health, Integration, Me, Members, NotifyFormat, NotifySettings, Role, Run } from "./types";
+import type { Agent, AgentInput, AuditEvent, AuthState, FeedKey, Health, Integration, Me, McpServer, Members, NotifyFormat, NotifySettings, Role, Run } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -48,6 +48,10 @@ export const api = {
     request<{ verified: boolean; identity: string; message: string }>(`integrations/${id}/connection`, json("PUT", { credentials, config })),
   testConnection: (id: string) => request<{ verified: boolean; identity: string; message: string }>(`integrations/${id}/test`, json("POST")),
   disconnect: (id: string) => request<void>(`integrations/${id}/connection`, json("DELETE")),
+  mcpServers: () => request<McpServer[]>("mcp-servers"),
+  addMcpServer: (b: { name: string; url: string; authorization: string }) => request<McpServer>("mcp-servers", json("POST", b)),
+  refreshMcpServer: (id: string) => request<McpServer>(`mcp-servers/${id}/refresh`, json("POST")),
+  removeMcpServer: (id: string) => request<void>(`mcp-servers/${id}`, json("DELETE")),
   agents: () => request<Agent[]>("agents"),
   agent: (id: string) => request<Agent>(`agents/${id}`),
   createAgent: (a: AgentInput) => request<Agent>("agents", json("POST", a)),
