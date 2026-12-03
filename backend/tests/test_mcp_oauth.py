@@ -1,4 +1,4 @@
-"""Signing in to MCP servers with OAuth: finding the sign-in server, PKCE, tokens and refresh."""
+"""Signing in to MCP servers with OAuth: finding the sign-in server, PKCE, tokens and the sign-in flow."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from app import db as dbmod
 from app.api import routes
@@ -21,6 +22,7 @@ from app.config import Settings
 from app.db import McpServer
 from app.mcp import oauth as oa
 
+from .test_accounts import _invite
 from .test_api import client  # noqa: F401  (fixture)
 from .test_mcp import TOOLS
 
@@ -115,6 +117,16 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeOAuth:
     f = FakeOAuth()
     monkeypatch.setattr(routes, "TOOL_TRANSPORT", f.transport)
     return f
+
+
+def _connect(c: TestClient, f: FakeOAuth, **kw: Any) -> tuple[dict[str, Any], httpx.Response]:
+    r = c.post("/api/mcp-servers", json={"name": "Notes", "url": MCP, "oauth": True, **kw})
+    assert r.status_code == 201, r.text
+    server = r.json()
+    q = {k: v[0] for k, v in parse_qs(urlsplit(server["authorize_url"]).query).items()}
+    code = f.sign_in(server["authorize_url"])
+    back = c.get(f"/api/mcp-oauth/callback?state={q['state']}&code={code}", follow_redirects=False)
+    return server, back
 
 
 # --------------------------------------------------------------------------- discovery
@@ -262,3 +274,91 @@ def test_existing_mcp_table_gets_oauth_columns(tmp_path) -> None:  # type: ignor
         c.exec_driver_sql("CREATE TABLE mcp_servers (id VARCHAR(36) PRIMARY KEY, name VARCHAR(80))")
     dbmod._add_missing_columns(eng)
     assert {"auth_mode", "oauth", "status"} <= {c["name"] for c in inspect(eng).get_columns("mcp_servers")}
+
+
+# --------------------------------------------------------------------------- the whole flow
+def test_connect_with_sign_in(client: TestClient, fake: FakeOAuth) -> None:  # noqa: F811
+    server, back = _connect(client, fake)
+    assert server["status"] == "needs_auth" and server["auth_mode"] == "oauth"
+    assert back.status_code == 303 and back.headers["location"] == "/app/integrations?mcp=connected&detail=Notes"
+    s = next(x for x in client.get("/api/mcp-servers").json() if x["id"] == server["id"])
+    assert s["status"] == "ready" and [t["original"] for t in s["tools"]] == ["search_docs", "create-ticket"]
+    assert "at-1" not in json.dumps(client.get("/api/mcp-servers").json())  # tokens never leave the server
+    with dbmod.sessions()() as db:
+        raw = db.execute(text("SELECT oauth FROM mcp_servers")).scalar_one()
+        assert "at-1" not in raw and "rt-1" not in raw  # encrypted at rest
+
+    agent = client.post("/api/agents", json={"name": "N", "model": "claude-sonnet-5-5", "tools": ["mcp_notes__search_docs"]}).json()
+    run = client.post(f"/api/agents/{agent['id']}/runs", json={"input": 'search_docs {"query": "x"}'}).json()
+    assert client.get(f"/api/runs/{run['id']}").json()["status"] == "completed"
+
+    # the access token expires → refreshed (and rotated) before the next call
+    with dbmod.sessions()() as db:
+        row = db.query(McpServer).one()
+        row.oauth = {**row.oauth, "expires_at": time.time() - 10}
+        db.commit()
+    run = client.post(f"/api/agents/{agent['id']}/runs", json={"input": 'search_docs {"query": "y"}'}).json()
+    assert client.get(f"/api/runs/{run['id']}").json()["status"] == "completed"
+    assert fake.token_requests[-1]["grant_type"] == ["refresh_token"] and fake.valid_tokens == {"at-2"}
+
+    # the refresh token is revoked → the server needs a new sign-in, and tools report that
+    fake.refresh_tokens.clear()
+    with dbmod.sessions()() as db:
+        row = db.query(McpServer).one()
+        row.oauth = {**row.oauth, "expires_at": time.time() - 10}
+        db.commit()
+    run = client.post(f"/api/agents/{agent['id']}/runs", json={"input": 'search_docs {"query": "z"}'}).json()
+    steps = client.get(f"/api/runs/{run['id']}").json()["steps"]
+    assert any("not connected" in s.get("output", "") for s in steps if s["type"] == "tool_result")
+    assert client.get("/api/mcp-servers").json()[0]["status"] == "needs_auth"
+    assert client.post(f"/api/mcp-servers/{server['id']}/refresh").status_code == 409
+
+    # Reconnect
+    url = client.post(f"/api/mcp-servers/{server['id']}/connect").json()["authorize_url"]
+    q = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+    back = client.get(f"/api/mcp-oauth/callback?state={q['state']}&code={fake.sign_in(url)}", follow_redirects=False)
+    assert back.headers["location"].startswith("/app/integrations?mcp=connected")
+    assert {"mcp.added", "mcp.connected"} <= {e["action"] for e in client.get("/api/org/audit").json()}
+
+
+def test_callback_rejects_bad_state(client: TestClient, fake: FakeOAuth) -> None:  # noqa: F811
+    r = client.post("/api/mcp-servers", json={"name": "Notes", "url": MCP, "oauth": True}).json()
+    state = parse_qs(urlsplit(r["authorize_url"]).query)["state"][0]
+    code = fake.sign_in(r["authorize_url"])
+
+    def back(c: TestClient, q: str) -> str:
+        return c.get(f"/api/mcp-oauth/callback?{q}", follow_redirects=False).headers["location"]
+
+    assert "mcp=error" in back(client, f"state=made-up&code={code}")
+    # another admin of the same organisation can't finish someone else's sign-in
+    other = _invite(client, "admin2@acme.test", "admin")
+    assert "mcp=error" in back(other, f"state={state}&code={code}")
+    # signed out → to the sign-in page
+    anon = TestClient(client.app)
+    assert back(anon, f"state={state}&code={code}").startswith("/login")
+    # the service refused
+    assert "refused" in back(client, f"state={state}&error=access_denied")
+    # single use: the state is gone now
+    assert "expired" in back(client, f"state={state}&code={code}")
+
+
+def test_wrong_code_and_client_id(client: TestClient, fake: FakeOAuth) -> None:  # noqa: F811
+    r = client.post("/api/mcp-servers", json={"name": "Notes", "url": MCP, "oauth": True}).json()
+    state = parse_qs(urlsplit(r["authorize_url"]).query)["state"][0]
+    loc = client.get(f"/api/mcp-oauth/callback?state={state}&code=stolen", follow_redirects=False).headers["location"]
+    assert "mcp=error" in loc and "refused" in loc
+
+    # a service without dynamic registration needs a client ID
+    del fake.as_meta["registration_endpoint"]
+    r2 = client.post("/api/mcp-servers", json={"name": "Notes2", "url": MCP, "oauth": True})
+    assert r2.status_code == 502 and "client ID" in r2.json()["detail"]
+    _, back = _connect(client, fake, client_id="my-client", client_secret="shh")
+    assert "mcp=connected" in back.headers["location"]
+    assert fake.token_requests[-1]["client_id"] == ["my-client"]
+
+
+def test_only_admins(client: TestClient, fake: FakeOAuth) -> None:  # noqa: F811
+    server, _ = _connect(client, fake)
+    approver = _invite(client, "ap@acme.test", "approver")
+    assert approver.post("/api/mcp-servers", json={"name": "X", "url": MCP, "oauth": True}).status_code == 403
+    assert approver.post(f"/api/mcp-servers/{server['id']}/connect").status_code == 403
