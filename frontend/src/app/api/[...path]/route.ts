@@ -22,7 +22,8 @@ const ALLOWED = new RegExp(
       "health",
       "integrations(\\/[a-z_]{1,40}\\/(connection|test))?",
       `agents(\\/${U}(\\/runs)?)?`,
-      `mcp-servers(\\/${U}(\\/refresh)?)?`,
+      `mcp-servers(\\/${U}(\\/(refresh|connect))?)?`,
+      "mcp-oauth\\/callback",
       `runs(\\/${U}(\\/(decisions|cancel))?)?`,
       "auth\\/(state|setup|login|logout|me|password|invite|accept-invite)",
       `org(\\/(members(\\/${U})?|invites(\\/${U})?|feed-keys(\\/${U})?|notifications(\\/test)?|audit|runs))?`,
@@ -55,8 +56,12 @@ async function forward(request: NextRequest, path: string[], method: "GET" | "PO
   }
   const target = new URL(`/api/${joined}`, BACKEND_URL);
   const feed = IS_FEED.test(joined);
+  // The OAuth callback carries a sign-in code, which can be long; only its three fields pass.
+  const oauthCallback = joined === "mcp-oauth/callback";
   request.nextUrl.searchParams.forEach((v, k) => {
-    if ((feed ? /^\$?[a-zA-Z_]{1,32}$/ : /^[a-z_]{1,32}$/).test(k) && v.length <= 100) target.searchParams.append(k, v);
+    if (oauthCallback) {
+      if (["state", "code", "error"].includes(k) && v.length <= 4000) target.searchParams.append(k, v);
+    } else if ((feed ? /^\$?[a-zA-Z_]{1,32}$/ : /^[a-z_]{1,32}$/).test(k) && v.length <= 100) target.searchParams.append(k, v);
   });
 
   let body: string | undefined;
@@ -80,6 +85,9 @@ async function forward(request: NextRequest, path: string[], method: "GET" | "PO
       if (v) headers.set(h, v);
     }
     for (const c of upstream.headers.getSetCookie()) headers.append("set-cookie", c);
+    // Redirects are only passed on within this site (the OAuth callback sends the admin back to /app).
+    const location = upstream.headers.get("location");
+    if (location && /^\/(?!\/)[\w\-./?=&%]*$/.test(location)) headers.set("location", location);
     headers.set("Cache-Control", "no-store");
     return new Response(upstream.body, { status: upstream.status, headers });
   } catch {
