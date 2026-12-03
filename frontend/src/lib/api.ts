@@ -49,7 +49,9 @@ export const api = {
   testConnection: (id: string) => request<{ verified: boolean; identity: string; message: string }>(`integrations/${id}/test`, json("POST")),
   disconnect: (id: string) => request<void>(`integrations/${id}/connection`, json("DELETE")),
   mcpServers: () => request<McpServer[]>("mcp-servers"),
-  addMcpServer: (b: { name: string; url: string; authorization: string }) => request<McpServer>("mcp-servers", json("POST", b)),
+  addMcpServer: (b: { name: string; url: string; authorization?: string; oauth?: boolean; client_id?: string; client_secret?: string }) =>
+    request<McpServer & { authorize_url?: string }>("mcp-servers", json("POST", b)),
+  connectMcpServer: (id: string) => request<{ authorize_url: string }>(`mcp-servers/${id}/connect`, json("POST")),
   refreshMcpServer: (id: string) => request<McpServer>(`mcp-servers/${id}/refresh`, json("POST")),
   removeMcpServer: (id: string) => request<void>(`mcp-servers/${id}`, json("DELETE")),
   agents: () => request<Agent[]>("agents"),
