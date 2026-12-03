@@ -46,9 +46,9 @@ sequenceDiagram
     SB->>MCP: tools/list with the token
 ```
 
-- **Tokens** are stored encrypted, never sent to the browser, and refreshed automatically a minute before they expire. If a refresh fails, the server shows **Not signed in** and tools report that it isn't connected until an admin clicks **Connect** again.
+- **Tokens** are stored encrypted, never sent to the browser, and refreshed automatically a minute before they expire (one run at a time, so a rotating refresh token isn't used twice). If a refresh fails, the server shows **Not signed in** and tools report that it isn't connected until an admin clicks **Connect** again.
 - **PKCE (S256)** is required; a sign-in server that doesn't support it is refused. The code can only be exchanged by Switchboard, which holds the verifier.
-- **The `state`** is single-use, expires after 10 minutes and belongs to the admin who started the sign-in, so nobody else can finish it (or slip their own account in).
+- **The `state`** is single-use, expires after 10 minutes and belongs to the admin who started the sign-in, so nobody else can finish it (or slip their own account in). Unfinished sign-ins are deleted by the hourly clean-up.
 - **Every URL** the metadata points to gets the same SSRF checks as the server URL, and the metadata must name the right issuer and resource.
 - **No client ID needed** for most services: Switchboard registers itself (dynamic client registration). If a service doesn't allow that, create an OAuth app in its developer settings with the redirect URL `<your APP_URL>/api/mcp-oauth/callback` and enter the client ID (and secret) under *Client ID*.
 
