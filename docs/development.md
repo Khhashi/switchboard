@@ -46,7 +46,7 @@ Set in `.env` (Docker) or the environment. Secrets are never sent to the browser
 | `CORS_ORIGINS` | `["http://localhost:3000"]` | Only needed if something other than the proxy calls the backend |
 | `MAX_STEPS_LIMIT`, `RUN_TIMEOUT_SECONDS`, `MAX_TOOL_OUTPUT_CHARS`, `MAX_OUTPUT_TOKENS`, `RUNS_PER_MINUTE` | see `.env.example` | Limits on every run |
 | `BACKEND_URL` | `http://localhost:8000` | Frontend → backend address (server side only) |
-| `APP_URL` | `http://localhost:3000` | Public address of the app, used for links in approval notifications |
+| `APP_URL` | `http://localhost:3000` | Public address of the app: links in approval notifications, and the OAuth redirect URL (`APP_URL/api/mcp-oauth/callback`) |
 | `MCP_ALLOW_PRIVATE_HOSTS` | `false` | Development only: allow MCP servers on `localhost` or a private network. Ignored when `ENVIRONMENT=production` |
 | `MCP_MAX_SERVERS`, `MCP_MAX_TOOLS_PER_SERVER` | `10`, `50` | Limits per organisation and per server |
 | `NEXT_PUBLIC_FEED_ORIGIN` | the page's origin | Public address shown for the Power BI feed, if the app sits behind another proxy |
@@ -126,4 +126,4 @@ docs/                  this documentation
 - One organisation per user; one connection per integration per organisation; OAuth consent flows are not built in (tokens are pasted).
 - Rotating `APP_SECRET_KEY` makes existing tokens and run logs unreadable (no key rotation yet).
 - The schema is created on startup, with a small step that adds new columns to older databases; add Alembic migrations before production.
-- MCP: tools only (no resources or prompts), remote servers only, no OAuth sign-in flow (paste a token). See [mcp.md](mcp.md#limits).
+- MCP: tools only (no resources or prompts), remote servers only, and one sign-in per organisation rather than per person. See [mcp.md](mcp.md#limits).

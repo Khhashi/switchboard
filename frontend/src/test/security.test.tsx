@@ -92,6 +92,23 @@ describe("API proxy", () => {
     expect(bad.status).toBe(404);
   });
 
+  it("passes the OAuth callback's code through and only same-site redirects back", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 303, headers: { location: "/app/integrations?mcp=connected&detail=Notes" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 303, headers: { location: "https://evil.example.com/" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const code = "c".repeat(600);
+    const res = await GET(new NextRequest(`http://localhost/api/mcp-oauth/callback?state=s1&code=${code}&evil=1`), ctx("mcp-oauth/callback"));
+    const sent = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(sent.searchParams.get("code")).toBe(code);
+    expect(sent.searchParams.get("evil")).toBeNull();
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/app/integrations?mcp=connected&detail=Notes");
+    const off = await GET(new NextRequest("http://localhost/api/mcp-oauth/callback?state=s"), ctx("mcp-oauth/callback"));
+    expect(off.headers.get("location")).toBeNull();
+  });
+
   it("forwards the session cookie and CSRF header, and passes Set-Cookie back", async () => {
     const upstream = new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
     upstream.headers.append("set-cookie", "sb_session=abc; HttpOnly; Path=/; SameSite=lax");

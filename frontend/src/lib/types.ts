@@ -157,6 +157,8 @@ export interface McpServer {
   url: string;
   server_name: string;
   auth_hint: string;
+  auth_mode: "header" | "oauth";
+  status: "ready" | "needs_auth";
   synced_at: string;
   created_at: string;
   tools: McpTool[];

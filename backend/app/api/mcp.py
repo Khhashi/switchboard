@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Annotated, Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.auth import Admin, Me, audit, csrf_guard
+from app.api.auth import Admin, Me, audit, csrf_guard, current
 from app.config import get_settings
 from app.core.crypto import hint
+from app.core.passwords import new_token, token_hash
 from app.core.ssrf import UnsafeURL
-from app.db import Agent, McpServer, get_db, now
+from app.db import Agent, McpServer, OAuthState, get_db, now
+from app.mcp import oauth as oa
 from app.mcp.client import MCPError, validate_server_url
 from app.mcp.tools import discover, slugify, snapshot
 
@@ -27,6 +32,10 @@ class ServerBody(BaseModel):
     url: str = Field(min_length=8, max_length=2000)
     # Sent as the Authorization header, e.g. "Bearer abc123". Optional: many servers are public.
     authorization: str = Field("", max_length=4000)
+    # Sign in with OAuth instead of a key. client_id/secret only if the service can't register us itself.
+    oauth: bool = False
+    client_id: str = Field("", max_length=500)
+    client_secret: str = Field("", max_length=2000)
 
 
 def _out(s: McpServer) -> dict[str, Any]:
@@ -37,6 +46,8 @@ def _out(s: McpServer) -> dict[str, Any]:
         "url": s.url.split("?")[0],  # a query string may hold a key; don't echo it
         "server_name": s.server_name,
         "auth_hint": s.auth_hint,
+        "auth_mode": s.auth_mode,
+        "status": s.status,
         "synced_at": s.synced_at.isoformat(),
         "created_at": s.created_at.isoformat(),
         "tools": [
@@ -59,8 +70,14 @@ def _server(db: Session, org_id: str, server_id: str) -> McpServer:
     return s
 
 
-def _fetch(url: str, authorization: str, slug: str) -> tuple[str, list[dict[str, Any]], str]:
+def _transport():  # type: ignore[no-untyped-def]
     from app.api import routes  # late import: tests swap routes.TOOL_TRANSPORT
+
+    return routes.TOOL_TRANSPORT
+
+
+def _fetch(url: str, authorization: str, slug: str) -> tuple[str, list[dict[str, Any]], str]:
+    from app.api import routes
 
     settings = get_settings()
     try:
@@ -93,6 +110,8 @@ def add_server(body: ServerBody, db: DB, p: Admin) -> dict[str, Any]:
     slug, n = base, 2
     while slug in taken:
         slug, n = f"{base[:13]}_{n}", n + 1
+    if body.oauth:
+        return _add_oauth_server(body, slug, db, p)
     auth = body.authorization.strip()
     server_name, tools, url = _fetch(body.url, auth, slug)
     server = McpServer(
@@ -115,7 +134,11 @@ def add_server(body: ServerBody, db: DB, p: Admin) -> dict[str, Any]:
 def refresh_server(server_id: str, db: DB, p: Admin) -> dict[str, Any]:
     """Fetch the tool list again. Use this after the server changed; changes show in the audit log."""
     server = _server(db, p.org.id, server_id)
-    server_name, tools, _ = _fetch(server.url, server.auth_header or "", server.slug)
+    try:
+        auth = oa.server_authorization(db, get_settings(), server, _transport())
+    except oa.OAuthError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    server_name, tools, _ = _fetch(server.url, auth, server.slug)
     before = {t["name"]: t for t in server.tools or []}
     after = {t["name"]: t for t in tools}
     changed = sorted(n for n in before.keys() & after.keys() if before[n]["description"] != after[n]["description"])
@@ -144,3 +167,103 @@ def _drop_missing_tools(db: Session, org_id: str, gone: set[str]) -> None:
         if gone & set(agent.tools):
             agent.tools = [t for t in agent.tools if t not in gone]
             agent.auto_approve = [t for t in agent.auto_approve if t not in gone]
+
+
+# ---------------------------------------------------------------------------- OAuth sign-in
+STATE_MINUTES = 10
+
+
+def _start_sign_in(db: Session, p: Any, server: McpServer) -> str:
+    """Create a one-time state and return the URL the admin's browser should open."""
+    state, state_digest = new_token()
+    verifier, challenge = oa.pkce()
+    db.add(
+        OAuthState(
+            state_hash=state_digest,
+            org_id=p.org.id,
+            server_id=server.id,
+            user_id=p.user.id,
+            verifier=verifier,
+            expires_at=now() + timedelta(minutes=STATE_MINUTES),
+        )
+    )
+    return oa.authorize_url(get_settings(), server.oauth or {}, state, challenge)
+
+
+def _add_oauth_server(body: ServerBody, slug: str, db: Session, p: Any) -> dict[str, Any]:
+    settings = get_settings()
+    try:
+        config = oa.discover(settings, body.url, _transport())
+        config = oa.register(settings, config, _transport(), body.client_id.strip(), body.client_secret.strip())
+    except oa.OAuthError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    server = McpServer(
+        org_id=p.org.id,
+        name=body.name.strip(),
+        slug=slug,
+        url=validate_server_url(body.url, settings),
+        auth_mode="oauth",
+        oauth=config,
+        status="needs_auth",
+        tools=[],
+    )
+    db.add(server)
+    db.flush()
+    url = _start_sign_in(db, p, server)
+    audit(db, p, "mcp.added", f"{server.name} (sign-in started)")
+    db.commit()
+    return {**_out(server), "authorize_url": url}
+
+
+@router.post("/mcp-servers/{server_id}/connect")
+def connect_server(server_id: str, db: DB, p: Admin) -> dict[str, str]:
+    """Start (or restart) the sign-in for an OAuth server."""
+    server = _server(db, p.org.id, server_id)
+    if server.auth_mode != "oauth":
+        raise HTTPException(409, "This server uses a key, not sign-in")
+    url = _start_sign_in(db, p, server)
+    db.commit()
+    return {"authorize_url": url}
+
+
+def _back(result: str, detail: str = "") -> RedirectResponse:
+    q = f"?mcp={result}" + (f"&detail={quote(detail[:200])}" if detail else "")
+    return RedirectResponse(f"/app/integrations{q}", status_code=303)
+
+
+@router.get("/mcp-oauth/callback")
+def oauth_callback(request: Request, db: DB, state: str = "", code: str = "", error: str = "") -> RedirectResponse:
+    """Where the service sends the admin's browser back after sign-in."""
+    try:
+        p = current(request, db)
+    except HTTPException:
+        return RedirectResponse("/login?next=/app/integrations", status_code=303)
+    row = db.scalars(select(OAuthState).where(OAuthState.state_hash == token_hash(state))).first() if state else None
+    # The state must exist, be fresh and belong to this admin: otherwise someone else's sign-in
+    # could be attached to this account.
+    if not row or row.expires_at < now() or row.user_id != p.user.id or row.org_id != p.org.id or not p.can("admin"):
+        return _back("error", "The sign-in link was invalid or expired. Try Connect again.")
+    server = db.get(McpServer, row.server_id)
+    verifier = row.verifier
+    db.delete(row)  # single use
+    db.commit()
+    if not server or server.org_id != p.org.id:
+        return _back("error", "The server was removed")
+    if error:
+        return _back("error", f"Sign-in was cancelled or refused ({error[:40]})")
+    if not code or len(code) > 4000:
+        return _back("error", "The service sent no sign-in code")
+    settings = get_settings()
+    try:
+        server.oauth = oa.exchange_code(settings, server.oauth or {}, code, verifier, _transport())
+        server_name, tools, _ = _fetch(server.url, oa.bearer(server.oauth), server.slug)
+    except oa.OAuthError as exc:
+        db.rollback()
+        return _back("error", str(exc))
+    except HTTPException as exc:
+        db.rollback()
+        return _back("error", str(exc.detail))
+    server.tools, server.server_name, server.status, server.synced_at = tools, server_name, "ready", now()
+    audit(db, p, "mcp.connected", f"{server.name} ({len(tools)} tools)")
+    db.commit()
+    return _back("connected", server.name)

@@ -46,6 +46,7 @@ const AUDIT_LABEL: Record<string, string> = {
   "mcp.added": "Added an MCP server",
   "mcp.refreshed": "Refreshed an MCP server's tools",
   "mcp.removed": "Removed an MCP server",
+  "mcp.connected": "Signed in to an MCP server",
 };
 
 function errorText(e: unknown, fallback = "Something went wrong"): string {
