@@ -22,6 +22,7 @@ from app.llm.anthropic_llm import AnthropicLLM
 from app.llm.base import LLM
 from app.llm.demo_llm import DemoLLM
 from app.mcp.catalog import mcp_integrations, tool_catalog
+from app.mcp.oauth import OAuthError, server_authorization
 from app.runtime.engine import AgentEngine
 from app.tools.base import ToolContext, ToolError
 from app.tools.registry import INTEGRATIONS
@@ -61,7 +62,10 @@ def context_loader(db: Session, settings: Settings, org_id: str):  # type: ignor
             server = db.get(McpServer, integration_id[4:])
             if not server or server.org_id != org_id:
                 return None
-            auth = server.auth_header or ""
+            try:
+                auth = server_authorization(db, settings, server, TOOL_TRANSPORT)
+            except OAuthError:
+                return None  # reported to the model as "not connected"
             # Both the header and the bare token are listed so either is redacted from tool output.
             creds = {"authorization": auth, "token": auth.split(" ", 1)[-1]} if auth else {}
             return ToolContext(settings, creds, {"url": server.url}, TOOL_TRANSPORT)

@@ -1,18 +1,24 @@
-"""Signing in to MCP servers with OAuth: finding the sign-in server, registering, PKCE."""
+"""Signing in to MCP servers with OAuth: finding the sign-in server, PKCE, tokens and refresh."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
 import json
+import threading
+import time
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
+from app import db as dbmod
 from app.api import routes
 from app.config import Settings
+from app.db import McpServer
 from app.mcp import oauth as oa
 
 from .test_api import client  # noqa: F401  (fixture)
@@ -156,3 +162,103 @@ def test_pkce_and_authorize_url() -> None:
     cfg = {"authorization_endpoint": f"{AS}/authorize?tenant=x", "client_id": "c", "resource": MCP, "scope": ""}
     url = oa.authorize_url(S, cfg, "st", challenge)
     assert url.startswith(f"{AS}/authorize?tenant=x&") and "scope" not in url
+
+
+# --------------------------------------------------------------------------- tokens
+def _signed_in(fake: FakeOAuth) -> dict[str, Any]:
+    cfg = oa.register(S, oa.discover(S, MCP, fake.transport), fake.transport)
+    verifier, challenge = oa.pkce()
+    code = fake.sign_in(oa.authorize_url(S, cfg, "st", challenge))
+    return oa.exchange_code(S, cfg, code, verifier, fake.transport)
+
+
+def test_exchange_and_refresh(fake: FakeOAuth) -> None:
+    cfg = _signed_in(fake)
+    assert cfg["access_token"] == "at-1" and cfg["refresh_token"] == "rt-1" and not oa.needs_refresh(cfg)
+    assert oa.bearer(cfg) == "Bearer at-1"
+
+    cfg = oa.refresh(S, {**cfg, "expires_at": time.time() - 1}, fake.transport)
+    assert cfg["access_token"] == "at-2" and cfg["refresh_token"] == "rt-2"  # rotated
+    with pytest.raises(oa.OAuthError, match="refused"):
+        oa.refresh(S, {**cfg, "refresh_token": "rt-1"}, fake.transport)  # old one no longer works
+    with pytest.raises(oa.OAuthError, match="expired"):
+        oa.refresh(S, {**cfg, "refresh_token": ""}, fake.transport)
+
+
+def test_code_needs_the_right_verifier(fake: FakeOAuth) -> None:
+    cfg = oa.register(S, oa.discover(S, MCP, fake.transport), fake.transport)
+    _, challenge = oa.pkce()
+    code = fake.sign_in(oa.authorize_url(S, cfg, "st", challenge))
+    other_verifier, _ = oa.pkce()
+    with pytest.raises(oa.OAuthError, match="invalid_grant"):
+        oa.exchange_code(S, cfg, code, other_verifier, fake.transport)
+
+
+def test_server_authorization_refreshes_and_saves(fake: FakeOAuth) -> None:
+    class Db:
+        commits = 0
+
+        def commit(self) -> None:
+            self.commits += 1
+
+        def refresh(self, obj: Any) -> None:
+            pass
+
+    db = Db()
+    server = SimpleNamespace(id="s1", auth_mode="oauth", status="ready", oauth={**_signed_in(fake), "expires_at": time.time() - 1})
+    assert oa.server_authorization(db, S, server, fake.transport) == "Bearer at-2"
+    assert server.oauth["access_token"] == "at-2" and db.commits == 1
+
+    fake.refresh_tokens.clear()  # revoked
+    server.oauth = {**server.oauth, "expires_at": time.time() - 1}
+    with pytest.raises(oa.OAuthError):
+        oa.server_authorization(db, S, server, fake.transport)
+    assert server.status == "needs_auth"
+
+    keyed = SimpleNamespace(id="k", auth_mode="header", auth_header="Bearer k")
+    assert oa.server_authorization(db, S, keyed) == "Bearer k"
+
+
+def test_two_runs_refresh_only_once(client: TestClient, fake: FakeOAuth) -> None:  # noqa: F811
+    """Two runs need a fresh token at the same moment: only one may use the refresh token."""
+    org_id = client.get("/api/auth/me").json()["org"]["id"]
+    with dbmod.sessions()() as db:
+        server = McpServer(org_id=org_id, name="N", slug="n", url=MCP, auth_mode="oauth", tools=[])
+        server.oauth = {**_signed_in(fake), "expires_at": time.time() - 1}
+        db.add(server)
+        db.commit()
+        server_id = server.id
+
+    slow = fake.handle
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if str(req.url).endswith("/token"):
+            time.sleep(0.2)  # make the two refreshes overlap
+        return slow(req)
+
+    transport = httpx.MockTransport(handle)
+    results: list[str] = []
+
+    def use() -> None:
+        with dbmod.sessions()() as db:
+            results.append(oa.server_authorization(db, S, db.get(McpServer, server_id), transport))
+
+    threads = [threading.Thread(target=use) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == ["Bearer at-2", "Bearer at-2"]
+    assert sum(r["grant_type"] == ["refresh_token"] for r in fake.token_requests) == 1
+    with dbmod.sessions()() as db:
+        assert db.get(McpServer, server_id).status == "ready"
+
+
+def test_existing_mcp_table_gets_oauth_columns(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from sqlalchemy import create_engine, inspect
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with eng.begin() as c:
+        c.exec_driver_sql("CREATE TABLE mcp_servers (id VARCHAR(36) PRIMARY KEY, name VARCHAR(80))")
+    dbmod._add_missing_columns(eng)
+    assert {"auth_mode", "oauth", "status"} <= {c["name"] for c in inspect(eng).get_columns("mcp_servers")}
