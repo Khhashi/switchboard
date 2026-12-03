@@ -77,11 +77,9 @@ def _transport():  # type: ignore[no-untyped-def]
 
 
 def _fetch(url: str, authorization: str, slug: str) -> tuple[str, list[dict[str, Any]], str]:
-    from app.api import routes
-
     settings = get_settings()
     try:
-        server_name, raw, clean_url = discover(settings, url, authorization, routes.TOOL_TRANSPORT)
+        server_name, raw, clean_url = discover(settings, url, authorization, _transport())
     except UnsafeURL as exc:
         raise HTTPException(422, f"URL rejected: {exc}") from exc
     except MCPError as exc:
@@ -253,17 +251,18 @@ def oauth_callback(request: Request, db: DB, state: str = "", code: str = "", er
         return _back("error", f"Sign-in was cancelled or refused ({error[:40]})")
     if not code or len(code) > 4000:
         return _back("error", "The service sent no sign-in code")
-    settings = get_settings()
     try:
-        server.oauth = oa.exchange_code(settings, server.oauth or {}, code, verifier, _transport())
-        server_name, tools, _ = _fetch(server.url, oa.bearer(server.oauth), server.slug)
+        server.oauth = oa.exchange_code(get_settings(), server.oauth or {}, code, verifier, _transport())
     except oa.OAuthError as exc:
         db.rollback()
         return _back("error", str(exc))
+    server.status = "ready"
+    audit(db, p, "mcp.connected", server.name)
+    db.commit()  # keep the sign-in even if getting the tools fails below
+    try:
+        server_name, tools, _ = _fetch(server.url, oa.bearer(server.oauth), server.slug)
     except HTTPException as exc:
-        db.rollback()
-        return _back("error", str(exc.detail))
-    server.tools, server.server_name, server.status, server.synced_at = tools, server_name, "ready", now()
-    audit(db, p, "mcp.connected", f"{server.name} ({len(tools)} tools)")
+        return _back("error", f"Signed in, but the tool list failed: {exc.detail}. Try Refresh.")
+    server.tools, server.server_name, server.synced_at = tools, server_name, now()
     db.commit()
     return _back("connected", server.name)

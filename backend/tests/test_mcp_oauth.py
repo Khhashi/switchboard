@@ -357,6 +357,38 @@ def test_wrong_code_and_client_id(client: TestClient, fake: FakeOAuth) -> None: 
     assert fake.token_requests[-1]["client_id"] == ["my-client"]
 
 
+def test_sign_in_is_kept_when_tool_list_fails(client: TestClient, fake: FakeOAuth) -> None:  # noqa: F811
+    real = fake.handle
+
+    def broken_tools(req: httpx.Request) -> httpx.Response:
+        if str(req.url).startswith(MCP) and req.method == "POST" and b"tools/list" in req.content:
+            return httpx.Response(500)
+        return real(req)
+
+    fake.transport.handler = broken_tools  # type: ignore[attr-defined]
+    server, back = _connect(client, fake)
+    assert "mcp=error" in back.headers["location"] and "Refresh" in back.headers["location"]
+    s = client.get("/api/mcp-servers").json()[0]
+    assert s["status"] == "ready" and s["tools"] == []  # still signed in
+
+    fake.transport.handler = real  # type: ignore[attr-defined]
+    r = client.post(f"/api/mcp-servers/{server['id']}/refresh")
+    assert r.status_code == 200 and len(r.json()["tools"]) == 2
+
+
+def test_old_sign_ins_are_cleaned_up(client: TestClient, fake: FakeOAuth) -> None:  # noqa: F811
+    from datetime import timedelta
+
+    from app.core.retention import purge
+    from app.db import OAuthState, now
+
+    client.post("/api/mcp-servers", json={"name": "Notes", "url": MCP, "oauth": True})
+    with dbmod.sessions()() as db:
+        assert purge(db)["sign_ins"] == 0  # still fresh
+        assert purge(db, now() + timedelta(minutes=11))["sign_ins"] == 1
+        assert db.query(OAuthState).count() == 0
+
+
 def test_only_admins(client: TestClient, fake: FakeOAuth) -> None:  # noqa: F811
     server, _ = _connect(client, fake)
     approver = _invite(client, "ap@acme.test", "approver")
